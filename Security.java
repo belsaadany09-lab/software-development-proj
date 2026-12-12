@@ -137,6 +137,21 @@ public class Security {
         return null;
     }
 
+    /** A review comment: 3 to 500 characters, letters, digits, spaces and . , ! ? ' - : ; ( ) only. */
+    static String commentError(String text) {
+        if (text == null || text.length() < 3 || text.length() > 500) {
+            return "The comment must be 3 to 500 characters.";
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            boolean ok = Character.isLetterOrDigit(c) || c == ' ' || ".,!?'-:;()".indexOf(c) != -1;
+            if (!ok) {
+                return "The comment can only contain letters, digits, spaces and . , ! ? ' - : ; ( )";
+            }
+        }
+        return null;
+    }
+
     static String phoneError(String phone) {
         String message = "The phone must be 11 digits and start with 010, 011, 012 or 015.";
         if (phone == null || phone.length() != 11) {

@@ -4,7 +4,22 @@ A Java console app (plus an optional window version) for a gym or sports academy
 and attendance. Made for the CN4001 Software Development project.
 
 **Roles:** Owner (admin), Trainer, Member.
-**Private data:** phone numbers and payment status. Only the owner sees them.
+**Private data:** phone numbers, payment status and **coach reviews**. Only the owner sees them.
+
+## What each role can do
+
+| Role | Can do |
+|------|--------|
+| Owner | Register and renew members, find members, see expiries, see **member and coach attendance**, read **coach reviews**, manage accounts, **remove a member or coach**, audit log |
+| Trainer | **Clock in** with one button, see own attendance history, check in own members, see own members |
+| Member | **Check in** with one button, see own membership and visits, **review own coach** (only the owner can read it) |
+
+Member login names come from the name the owner types when registering (`Ahmed Hassan` becomes `ahmedhassan`).
+The owner can also type a different username in the register form. Duplicates get a number (`ahmedhassan2`).
+
+**Removing people.** `Manage accounts` (console) or the `Accounts` page (window) has a remove button for members and coaches.
+Removing a member deletes their login, visits and reviews. Removing a coach deletes their login, clock-ins and the reviews about them;
+if the coach still has members, another coach must take them over first. The owner account cannot be removed.
 
 ## Files
 
@@ -36,7 +51,7 @@ owner account. After that:
 3. Trainers and members get a **temporary password that is shown once**. They must choose their own password
    the first time they sign in.
 
-Everything is saved in a `data` folder next to the program (`users.txt`, `members.txt`, `visits.txt`, `audit.log`),
+Everything is saved in a `data` folder next to the program (`users.txt`, `members.txt`, `visits.txt`, `staff.txt`, `reviews.txt`, `audit.log`),
 so nothing is lost when you close the program.
 
 ## Security checklist and where it is in the code
@@ -62,7 +77,11 @@ so nothing is lost when you close the program.
 | 17 | Data files are validated when loaded. Damaged lines are skipped and logged. If a file cannot be read, the program refuses to start instead of overwriting it | `Data.load` |
 | 18 | Files are written safely (temporary file, then replace) and restricted to the owner where the system allows it | `Data.writeLines`, `Data.ownerOnly` |
 | 19 | `data/` is in `.gitignore`, so hashes and member data are never pushed to GitHub | `.gitignore` |
-| 20 | No duplicate phone numbers. Fixed limits on the number of users, members and visits | `Service.registerMember`, `Data.MAX_*` |
+| 20 | No duplicate phone numbers or usernames. Fixed limits on the number of users, members, visits, staff clock-ins and reviews | `Service.registerMember`, `Data.MAX_*` |
+| 21 | Coach reviews are **owner-only**: the check is inside `reviews()` and `reviewSummary()`, so trainers and other members cannot read them. Reviews are not shown in the audit log | `Service.reviews`, `Service.reviewSummary` |
+| 22 | Review text is whitelisted (3-500 characters, no `|`, `<`, `>` or new lines) and a member can send one review per day | `Security.commentError`, `Service.submitReview` |
+| 23 | Self check-in and coach clock-in follow the same rules as trainer check-in (role check, expiry check, once per day) and are audited | `Service.selfCheckIn`, `Service.coachClockIn` |
+| 24 | Removing a member or coach is owner-only, asks for confirmation, cannot remove the owner, deletes the person's login and records, hands a coach's members to another coach, and is audited | `Service.removeAccount`, `Service.removalInfo`, `Data.removeUserAt` |
 
 ## Project requirements covered
 

@@ -17,7 +17,7 @@ import java.util.Locale;
  *
  * Simple arrays are used: index i in every user array is the same user, and index i in every
  * member array is the same member. Files are saved in the "data" folder:
- *    users.txt   members.txt   visits.txt   (and audit.log from Security.java)
+ *    users.txt  members.txt  visits.txt  staff.txt  reviews.txt  (and audit.log from Security.java)
  * No password is ever saved, only the salted hash.
  */
 public class Data {
@@ -25,6 +25,8 @@ public class Data {
     static final int MAX_USERS = 1000;
     static final int MAX_MEMBERS = 1000;
     static final int MAX_VISITS = 20000;
+    static final int MAX_STAFF = 20000;
+    static final int MAX_REVIEWS = 5000;
 
     // ---------- User accounts ----------
     static String[] userName = new String[MAX_USERS];
@@ -50,6 +52,20 @@ public class Data {
     static int[] visitMember = new int[MAX_VISITS];
     static LocalDate[] visitDate = new LocalDate[MAX_VISITS];
     static int visitCount = 0;
+
+    // ---------- Coach attendance (trainers clock themselves in) ----------
+    static int[] staffUser = new int[MAX_STAFF];           // user ID of the trainer (user index + 1)
+    static LocalDate[] staffDate = new LocalDate[MAX_STAFF];
+    static String[] staffTime = new String[MAX_STAFF];     // "HH:mm"
+    static int staffCount = 0;
+
+    // ---------- Coach reviews (written by members, read only by the owner) ----------
+    static int[] revMember = new int[MAX_REVIEWS];         // member ID
+    static int[] revTrainer = new int[MAX_REVIEWS];        // user ID of the reviewed trainer
+    static LocalDate[] revDate = new LocalDate[MAX_REVIEWS];
+    static int[] revRating = new int[MAX_REVIEWS];         // 1 to 5
+    static String[] revComment = new String[MAX_REVIEWS];
+    static int revCount = 0;
 
     // =====================================================================
     //  Searching
@@ -108,6 +124,133 @@ public class Data {
     }
 
     // =====================================================================
+    //  Removing (the owner can remove a member or a coach)
+    // =====================================================================
+
+    /**
+     * Removes user number u and closes the gap. User IDs are "index + 1", so every ID after the
+     * removed one goes down by one, and every place that stores a trainer's user ID is updated.
+     * The caller must already have moved or deleted everything that points at the removed user.
+     */
+    static void removeUserAt(int u) {
+        int removedId = u + 1;
+        for (int i = u; i < userCount - 1; i++) {
+            userName[i] = userName[i + 1];
+            userSalt[i] = userSalt[i + 1];
+            userHash[i] = userHash[i + 1];
+            userRole[i] = userRole[i + 1];
+            userMember[i] = userMember[i + 1];
+            userFailed[i] = userFailed[i + 1];
+            userLockedUntil[i] = userLockedUntil[i + 1];
+            userMustChange[i] = userMustChange[i + 1];
+        }
+        userCount--;
+        userName[userCount] = null;
+        userSalt[userCount] = null;
+        userHash[userCount] = null;
+        userRole[userCount] = null;
+        userMember[userCount] = 0;
+        userFailed[userCount] = 0;
+        userLockedUntil[userCount] = 0;
+        userMustChange[userCount] = false;
+        for (int i = 0; i < memCount; i++) {
+            if (memTrainer[i] > removedId) {
+                memTrainer[i]--;
+            }
+        }
+        for (int i = 0; i < staffCount; i++) {
+            if (staffUser[i] > removedId) {
+                staffUser[i]--;
+            }
+        }
+        for (int i = 0; i < revCount; i++) {
+            if (revTrainer[i] > removedId) {
+                revTrainer[i]--;
+            }
+        }
+    }
+
+    /** Removes member number m (an index) and closes the gap. IDs stay in increasing order. */
+    static void removeMemberAt(int m) {
+        for (int i = m; i < memCount - 1; i++) {
+            memId[i] = memId[i + 1];
+            memName[i] = memName[i + 1];
+            memPhone[i] = memPhone[i + 1];
+            memTrainer[i] = memTrainer[i + 1];
+            memExpiry[i] = memExpiry[i + 1];
+            memPaid[i] = memPaid[i + 1];
+        }
+        memCount--;
+        memName[memCount] = null;
+        memPhone[memCount] = null;
+        memExpiry[memCount] = null;
+        memId[memCount] = 0;
+        memTrainer[memCount] = 0;
+        memPaid[memCount] = 0;
+    }
+
+    /** Deletes every visit of one member. */
+    static void removeVisitsOfMember(int memberId) {
+        int k = 0;
+        for (int i = 0; i < visitCount; i++) {
+            if (visitMember[i] != memberId) {
+                visitMember[k] = visitMember[i];
+                visitDate[k] = visitDate[i];
+                k++;
+            }
+        }
+        for (int i = k; i < visitCount; i++) {
+            visitDate[i] = null;
+            visitMember[i] = 0;
+        }
+        visitCount = k;
+    }
+
+    /** Deletes every clock-in of one trainer (trainerUserId = the user's index + 1). */
+    static void removeStaffOfUser(int trainerUserId) {
+        int k = 0;
+        for (int i = 0; i < staffCount; i++) {
+            if (staffUser[i] != trainerUserId) {
+                staffUser[k] = staffUser[i];
+                staffDate[k] = staffDate[i];
+                staffTime[k] = staffTime[i];
+                k++;
+            }
+        }
+        for (int i = k; i < staffCount; i++) {
+            staffDate[i] = null;
+            staffTime[i] = null;
+            staffUser[i] = 0;
+        }
+        staffCount = k;
+    }
+
+    /** Deletes reviews written by one member, and reviews about one trainer (pass 0 to skip a filter). */
+    static void removeReviews(int memberId, int trainerUserId) {
+        int k = 0;
+        for (int i = 0; i < revCount; i++) {
+            boolean drop = (memberId != 0 && revMember[i] == memberId)
+                    || (trainerUserId != 0 && revTrainer[i] == trainerUserId);
+            if (!drop) {
+                revMember[k] = revMember[i];
+                revTrainer[k] = revTrainer[i];
+                revDate[k] = revDate[i];
+                revRating[k] = revRating[i];
+                revComment[k] = revComment[i];
+                k++;
+            }
+        }
+        for (int i = k; i < revCount; i++) {
+            revDate[i] = null;
+            revComment[i] = null;
+            revMember[i] = 0;
+            revTrainer[i] = 0;
+            revRating[i] = 0;
+        }
+        revCount = k;
+    }
+
+    // =====================================================================
     //  Loading. Every line is checked, so a damaged or edited file cannot crash the program.
     // =====================================================================
 
@@ -116,15 +259,21 @@ public class Data {
         userCount = 0;
         memCount = 0;
         visitCount = 0;
+        staffCount = 0;
+        revCount = 0;
         List<String> u = readLines("users.txt");
         List<String> m = readLines("members.txt");
         List<String> v = readLines("visits.txt");
-        if (u == null || m == null || v == null) {
+        List<String> st = readLines("staff.txt");
+        List<String> rv = readLines("reviews.txt");
+        if (u == null || m == null || v == null || st == null || rv == null) {
             return false;
         }
         loadUsers(u);
         loadMembers(m);
         loadVisits(v);
+        loadStaff(st);
+        loadReviews(rv);
         return true;
     }
 
@@ -227,6 +376,73 @@ public class Data {
         }
     }
 
+    static boolean isTrainerId(int userId) {
+        return userId >= 1 && userId <= userCount && userRole[userId - 1].equals("trainer");
+    }
+
+    static void loadStaff(List<String> lines) {
+        for (String line : lines) {
+            if (line.trim().isEmpty()) {
+                continue;
+            }
+            String[] p = line.split("\\|", -1);
+            try {
+                if (p.length != 3 || staffCount >= MAX_STAFF) {
+                    skipped("staff.txt");
+                    continue;
+                }
+                int id = Integer.parseInt(p[0]);
+                LocalDate date = LocalDate.parse(p[1]);
+                if (!isTrainerId(id) || !p[2].matches("([01][0-9]|2[0-3]):[0-5][0-9]")) {
+                    skipped("staff.txt");
+                    continue;
+                }
+                staffUser[staffCount] = id;
+                staffDate[staffCount] = date;
+                staffTime[staffCount] = p[2];
+                staffCount++;
+            } catch (NumberFormatException e) {
+                skipped("staff.txt");
+            } catch (DateTimeParseException e) {
+                skipped("staff.txt");
+            }
+        }
+    }
+
+    static void loadReviews(List<String> lines) {
+        for (String line : lines) {
+            if (line.trim().isEmpty()) {
+                continue;
+            }
+            String[] p = line.split("\\|", -1);
+            try {
+                if (p.length != 5 || revCount >= MAX_REVIEWS) {
+                    skipped("reviews.txt");
+                    continue;
+                }
+                int member = Integer.parseInt(p[0]);
+                int trainer = Integer.parseInt(p[1]);
+                LocalDate date = LocalDate.parse(p[2]);
+                int rating = Integer.parseInt(p[3]);
+                if (findMember(member) == -1 || !isTrainerId(trainer) || rating < 1 || rating > 5
+                        || Security.commentError(p[4]) != null) {
+                    skipped("reviews.txt");
+                    continue;
+                }
+                revMember[revCount] = member;
+                revTrainer[revCount] = trainer;
+                revDate[revCount] = date;
+                revRating[revCount] = rating;
+                revComment[revCount] = p[4];
+                revCount++;
+            } catch (NumberFormatException e) {
+                skipped("reviews.txt");
+            } catch (DateTimeParseException e) {
+                skipped("reviews.txt");
+            }
+        }
+    }
+
     // =====================================================================
     //  Saving
     // =====================================================================
@@ -255,6 +471,22 @@ public class Data {
             lines.add(visitMember[i] + "|" + visitDate[i]);
         }
         return writeLines("visits.txt", lines);
+    }
+
+    static boolean saveStaff() {
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < staffCount; i++) {
+            lines.add(staffUser[i] + "|" + staffDate[i] + "|" + staffTime[i]);
+        }
+        return writeLines("staff.txt", lines);
+    }
+
+    static boolean saveReviews() {
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < revCount; i++) {
+            lines.add(revMember[i] + "|" + revTrainer[i] + "|" + revDate[i] + "|" + revRating[i] + "|" + revComment[i]);
+        }
+        return writeLines("reviews.txt", lines);
     }
 
     // ---------- File helpers ----------

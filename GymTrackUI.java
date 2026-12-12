@@ -330,11 +330,11 @@ public class GymTrackUI {
         String[] items;
         if (role.equals("owner")) {
             items = new String[]{"Dashboard", "Register member", "Renew membership", "Find member", "Expiries",
-                    "Attendance", "Accounts", "Audit log", "Change password"};
+                    "Attendance", "Reviews", "Accounts", "Audit log", "Change password"};
         } else if (role.equals("trainer")) {
-            items = new String[]{"My members", "Find member", "Attendance", "Change password"};
+            items = new String[]{"My members", "My attendance", "Find member", "Attendance", "Change password"};
         } else {
-            items = new String[]{"My membership", "My visits", "Change password"};
+            items = new String[]{"My membership", "My visits", "Review my coach", "Change password"};
         }
 
         JPanel app = new JPanel(new BorderLayout());
@@ -405,6 +405,9 @@ public class GymTrackUI {
             case "Find member":       p = pageFind(); break;
             case "Expiries":          p = pageExpiries(); break;
             case "Attendance":        p = pageAttendance(); break;
+            case "Reviews":           p = pageReviews(); break;
+            case "My attendance":     p = pageMyAttendance(); break;
+            case "Review my coach":   p = pageReviewCoach(); break;
             case "Accounts":          p = pageAccounts(); break;
             case "Audit log":         p = pageAudit(); break;
             case "My members":       p = pageMyMembers(); break;
@@ -427,7 +430,9 @@ public class GymTrackUI {
         head.setOpaque(false);
         head.add(text(title, 30, Font.BOLD, TEXT));
         head.add(Box.createVerticalStrut(4));
-        head.add(text(subtitle, 14, Font.PLAIN, MUTED));
+        JLabel sub = text(subtitle, 14, Font.PLAIN, MUTED);
+        sub.setBorder(new EmptyBorder(0, 0, 0, 16));
+        head.add(sub);
         p.add(head, BorderLayout.NORTH);
         p.add(body, BorderLayout.CENTER);
         return p;
@@ -481,9 +486,11 @@ public class GymTrackUI {
         JTextField name = new JTextField();
         JTextField phone = new JTextField();
         JTextField payment = new JTextField();
+        JTextField loginName = new JTextField();
         styleField(name);
         styleField(phone);
         styleField(payment);
+        styleField(loginName);
 
         ChipGroup plan = new ChipGroup(new String[]{"1", "3", "6", "12"}, new String[]{"1", "3", "6", "12"}, null);
 
@@ -512,7 +519,7 @@ public class GymTrackUI {
         card.add(Box.createVerticalStrut(18));
         card.add(row(block("Plan (months)", plan), block("Trainer", trainer)));
         card.add(Box.createVerticalStrut(18));
-        card.add(row(block("First payment (EGP)", payment), empty()));
+        card.add(row(block("First payment (EGP)", payment), block("Login username (empty = from the name)", loginName)));
         card.add(Box.createVerticalStrut(24));
         card.add(register);
         card.add(Box.createVerticalStrut(14));
@@ -520,11 +527,13 @@ public class GymTrackUI {
 
         register.addActionListener(e -> {
             String result = Service.registerMember(name.getText(), phone.getText(),
-                    Integer.parseInt(plan.getValue()), Integer.parseInt(trainer.getValue()), payment.getText());
+                    Integer.parseInt(plan.getValue()), Integer.parseInt(trainer.getValue()), payment.getText(),
+                    loginName.getText());
             if (isGood(result)) {
                 name.setText("");
                 phone.setText("");
                 payment.setText("");
+                loginName.setText("");
                 setMsg(message, "Done. Member registered.");
                 showSecret(result);
             } else {
@@ -577,7 +586,8 @@ public class GymTrackUI {
                 null);
         // When a chip is clicked, reload the table
         for (int i = 0; i < filter.chips.length; i++) {
-            filter.chips[i].addActionListener(e -> fill(model, Service.expiries(filter.getValue().equals("1"))));
+            filter.chips[i].addActionListener(e -> SwingUtilities.invokeLater(
+                    () -> fill(model, Service.expiries(filter.getValue().equals("1")))));
         }
 
         JPanel body = new JPanel(new BorderLayout(0, 16));
@@ -600,6 +610,7 @@ public class GymTrackUI {
         Btn add = new Btn("Add trainer", PRIMARY);
         Btn reset = new Btn("Reset password", SECONDARY);
         Btn unlock = new Btn("Unlock", SECONDARY);
+        Btn remove = new Btn("Remove...", SECONDARY);
         JLabel message = messageLabel();
 
         add.addActionListener(e -> {
@@ -611,6 +622,13 @@ public class GymTrackUI {
         });
         reset.addActionListener(e -> accountResult(Service.resetPassword(username.getText()), message, model));
         unlock.addActionListener(e -> accountResult(Service.unlockAccount(username.getText()), message, model));
+        table.getSelectionModel().addListSelectionListener(e -> {
+            int row = table.getSelectedRow();
+            if (!e.getValueIsAdjusting() && row >= 0) {
+                username.setText(String.valueOf(model.getValueAt(row, 0)));
+            }
+        });
+        remove.addActionListener(e -> removeAccountDialog(username.getText(), message, model, username));
 
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         row.setOpaque(false);
@@ -621,6 +639,8 @@ public class GymTrackUI {
         row.add(reset);
         row.add(Box.createHorizontalStrut(12));
         row.add(unlock);
+        row.add(Box.createHorizontalStrut(12));
+        row.add(remove);
 
         JPanel form = new JPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
@@ -639,7 +659,48 @@ public class GymTrackUI {
         body.setOpaque(false);
         body.add(top, BorderLayout.NORTH);
         body.add(tableCard(table), BorderLayout.CENTER);
-        return page("Accounts", "Add trainers, reset passwords, unlock accounts.", body);
+        return page("Accounts", "Add trainers, reset passwords, unlock accounts, remove a member or coach.", body);
+    }
+
+    /** Asks the owner to confirm, and to choose a replacement when a coach still has members. */
+    static void removeAccountDialog(String username, JLabel message, DefaultTableModel model, JTextField box) {
+        String[] info = Service.removalInfo(username);
+        if (info == null) {
+            setMsg(message, Service.error);
+            return;
+        }
+        String takeover = "";
+        if (info[0].equals("trainer") && !info[1].equals("0")) {
+            String[][] coaches = Service.trainers();
+            java.util.ArrayList<String> options = new java.util.ArrayList<>();
+            for (int i = 0; coaches != null && i < coaches.length; i++) {
+                if (!coaches[i][1].equalsIgnoreCase(username.trim())) {
+                    options.add(coaches[i][1]);
+                }
+            }
+            if (options.isEmpty()) {
+                setMsg(message, "Add another coach first, so the " + info[1] + " member(s) have someone to train them.");
+                return;
+            }
+            Object pick = JOptionPane.showInputDialog(null,
+                    "This coach has " + info[1] + " member(s). Who takes them over?",
+                    "Remove coach", JOptionPane.QUESTION_MESSAGE, null, options.toArray(), options.get(0));
+            if (pick == null) {
+                return;
+            }
+            takeover = pick.toString();
+        }
+        int ok = JOptionPane.showConfirmDialog(null, info[2] + "\n\nThis cannot be undone. Remove it?",
+                "Confirm removal", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (ok != JOptionPane.YES_OPTION) {
+            return;
+        }
+        String result = Service.removeAccount(username, takeover);
+        setMsg(message, result);
+        if (isGood(result)) {
+            box.setText("");
+        }
+        fill(model, Service.accounts());
     }
 
     static void accountResult(String result, JLabel message, DefaultTableModel model) {
@@ -723,16 +784,22 @@ public class GymTrackUI {
     }
 
     static JPanel pageAttendance() {
+        boolean isOwner = Service.role().equals("owner");
         JTextField date = new JTextField(LocalDate.now().toString());
         styleField(date);
         date.setPreferredSize(new Dimension(200, 44));
         Btn show = new Btn("Show", PRIMARY);
         JLabel info = text(" ", 14, Font.PLAIN, MUTED);
 
+        // The owner can switch between member attendance and coach attendance
+        ChipGroup who = new ChipGroup(new String[]{"Members", "Coaches"}, new String[]{"m", "c"}, null);
+
         JTable table = makeTable(new String[]{"Member ID", "Name"});
         DefaultTableModel model = (DefaultTableModel) table.getModel();
 
         Runnable doShow = () -> {
+            boolean coaches = isOwner && who.getValue().equals("c");
+            model.setColumnIdentifiers(coaches ? new String[]{"Coach", "Clocked in at"} : new String[]{"Member ID", "Name"});
             LocalDate d = Security.parseDate(date.getText());
             if (d == null) {
                 model.setRowCount(0);
@@ -740,16 +807,23 @@ public class GymTrackUI {
                 info.setText("Use the format yyyy-MM-dd (not in the future), for example 2026-11-30.");
                 return;
             }
-            String[][] rows = Service.attendance(d);
+            String[][] rows = coaches ? Service.coachAttendance(d) : Service.attendance(d);
             fill(model, rows);
             info.setForeground(MUTED);
             info.setText("Total on " + d + ": " + (rows == null ? 0 : rows.length));
         };
         show.addActionListener(e -> doShow.run());
         date.addActionListener(e -> doShow.run());
+        for (int i = 0; i < who.chips.length; i++) {
+            // invokeLater: let the chip finish selecting itself first, then reload
+            who.chips[i].addActionListener(e -> SwingUtilities.invokeLater(doShow));
+        }
 
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
         row.setOpaque(false);
+        if (isOwner) {
+            row.add(who);
+        }
         row.add(date);
         row.add(show);
         row.add(info);
@@ -759,7 +833,50 @@ public class GymTrackUI {
         body.add(row, BorderLayout.NORTH);
         body.add(tableCard(table), BorderLayout.CENTER);
         doShow.run();     // show today straight away
-        return page("Attendance", "Who came in on a given day (yyyy-MM-dd).", body);
+        return page("Attendance", isOwner ? "Who came in on a given day: members or coaches." : "Who came in on a given day (yyyy-MM-dd).", body);
+    }
+
+    /** Owner only: what members said about their coaches. */
+    static JPanel pageReviews() {
+        String[][] summary = Service.reviewSummary();
+        String line = " ";
+        if (summary != null) {
+            line = "";
+            for (int i = 0; i < summary.length; i++) {
+                line = line + (i == 0 ? "" : "     ") + summary[i][0] + ": " + summary[i][2] + " (" + summary[i][1] + ")";
+            }
+            if (summary.length == 0) {
+                line = "No coaches yet.";
+            }
+        }
+        JTable table = makeTable(new String[]{"Date", "Coach", "Rating", "Comment", "Member"});
+        table.getColumnModel().getColumn(1).setPreferredWidth(100);
+        table.getColumnModel().getColumn(2).setPreferredWidth(90);
+        table.getColumnModel().getColumn(3).setPreferredWidth(340);
+        table.getColumnModel().getColumn(4).setPreferredWidth(160);
+        fill((DefaultTableModel) table.getModel(), Service.reviews());
+
+        // Long comments are cut in the table, so the selected review is shown in full underneath
+        JLabel full = text("Select a review to read the whole comment.", 14, Font.PLAIN, MUTED);
+        full.setPreferredSize(new Dimension(100, 70));
+        full.setVerticalAlignment(SwingConstants.TOP);
+        DefaultTableModel reviewModel = (DefaultTableModel) table.getModel();
+        table.getSelectionModel().addListSelectionListener(e -> {
+            int row = table.getSelectedRow();
+            if (row != -1 && !e.getValueIsAdjusting()) {
+                String comment = String.valueOf(reviewModel.getValueAt(row, 3));
+                comment = comment.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+                full.setForeground(TEXT);
+                full.setText("<html><div width='700'>" + comment + "</div></html>");
+            }
+        });
+
+        JPanel body = new JPanel(new BorderLayout(0, 16));
+        body.setOpaque(false);
+        body.add(text(line, 15, Font.BOLD, LIME), BorderLayout.NORTH);
+        body.add(tableCard(table), BorderLayout.CENTER);
+        body.add(full, BorderLayout.SOUTH);
+        return page("Coach reviews", "Private: only the owner can read these. Average rating (number of reviews) per coach.", body);
     }
 
     // ---------- Trainer page ----------
@@ -798,6 +915,35 @@ public class GymTrackUI {
         return page("My members", "Select a member, then check them in.", body);
     }
 
+    /** A trainer records their own attendance with one button. */
+    static JPanel pageMyAttendance() {
+        JTable table = makeTable(new String[]{"Date", "Clocked in at"});
+        DefaultTableModel model = (DefaultTableModel) table.getModel();
+        fill(model, Service.myCoachAttendance());
+
+        Btn clock = new Btn("Clock in now", PRIMARY);
+        JLabel message = messageLabel();
+        clock.addActionListener(e -> {
+            String result = Service.coachClockIn();
+            setMsg(message, result);
+            if (stillSignedIn()) {
+                fill(model, Service.myCoachAttendance());
+            }
+        });
+
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        bottom.setOpaque(false);
+        bottom.add(clock);
+        bottom.add(Box.createHorizontalStrut(16));
+        bottom.add(message);
+
+        JPanel body = new JPanel(new BorderLayout(0, 16));
+        body.setOpaque(false);
+        body.add(bottom, BorderLayout.NORTH);
+        body.add(tableCard(table), BorderLayout.CENTER);
+        return page("My attendance", "Press the button when you arrive. Once per day.", body);
+    }
+
     // ---------- Member pages ----------
 
     static JPanel pageMyMembership() {
@@ -812,10 +958,24 @@ public class GymTrackUI {
         stats.add(statCard("Status", rows[3][1], rows[3][1].equals("ACTIVE") ? GREEN : RED));
         stats.add(statCard("Total visits", rows[4][1], LIME));
 
-        JPanel body = new JPanel(new BorderLayout());
+        Btn checkIn = new Btn("Check in now", PRIMARY);
+        JLabel message = messageLabel();
+        checkIn.addActionListener(e -> {
+            String result = Service.selfCheckIn();
+            setMsg(message, result);
+            stillSignedIn();
+        });
+        JPanel action = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        action.setOpaque(false);
+        action.add(checkIn);
+        action.add(Box.createHorizontalStrut(16));
+        action.add(message);
+
+        JPanel body = new JPanel(new BorderLayout(0, 28));
         body.setOpaque(false);
         body.add(stats, BorderLayout.NORTH);
-        return page("Hello, " + rows[0][1], "Member ID " + rows[1][1], body);
+        body.add(action, BorderLayout.CENTER);
+        return page("Hello, " + rows[0][1], "Member ID " + rows[1][1] + ". Press the button when you arrive at the gym.", body);
     }
 
     static JPanel pageMyVisits() {
@@ -824,6 +984,56 @@ public class GymTrackUI {
         String[][] rows = Service.myVisits();
         fill(model, rows);
         return page("My visits", "Total visits: " + (rows == null ? 0 : rows.length), tableCard(table));
+    }
+
+    /** A member rates their coach. The review goes to the owner only. */
+    static JPanel pageReviewCoach() {
+        String coach = Service.myCoach();
+        Card card = formCard(760);
+        if (coach.isEmpty()) {
+            card.add(text(Service.error, 15, Font.PLAIN, RED));
+            return page("Review my coach", "Tell the owner how your coach is doing.", leftAligned(card));
+        }
+        ChipGroup rating = new ChipGroup(new String[]{"1", "2", "3", "4", "5"}, new String[]{"1", "2", "3", "4", "5"}, null);
+        rating.selected = 4;
+        rating.refreshChips();
+
+        JTextArea comment = new JTextArea(5, 30);
+        comment.setLineWrap(true);
+        comment.setWrapStyleWord(true);
+        comment.setFont(font(Font.PLAIN, 15));
+        comment.setBackground(FIELD);
+        comment.setForeground(TEXT);
+        comment.setCaretColor(LIME);
+        comment.setBorder(new CompoundBorder(new LineBorder(BORDER, 1, true), new EmptyBorder(10, 12, 10, 12)));
+        JPanel commentBox = new JPanel(new BorderLayout());
+        commentBox.setOpaque(false);
+        commentBox.add(comment, BorderLayout.CENTER);
+
+        JLabel message = messageLabel();
+        Btn send = new Btn("Send review", PRIMARY);
+        send.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        card.add(text("Your coach: " + coach, 18, Font.BOLD, TEXT));
+        card.add(Box.createVerticalStrut(18));
+        card.add(block("Rating (1 = poor, 5 = excellent)", rating));
+        card.add(Box.createVerticalStrut(18));
+        card.add(block("Your comment (3 to 500 characters)", commentBox));
+        card.add(Box.createVerticalStrut(24));
+        card.add(send);
+        card.add(Box.createVerticalStrut(14));
+        card.add(message);
+
+        send.addActionListener(e -> {
+            String result = Service.submitReview(Integer.parseInt(rating.getValue()), comment.getText());
+            setMsg(message, result);
+            if (isGood(result)) {
+                comment.setText("");
+            } else {
+                stillSignedIn();
+            }
+        });
+        return page("Review my coach", "Only the owner can read your review.", leftAligned(card));
     }
 
     // ---------- Everyone ----------

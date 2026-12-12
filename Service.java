@@ -294,6 +294,113 @@ public class Service {
         return "Done. " + Data.userName[u] + " can sign in again.";
     }
 
+    /**
+     * Before removing an account the screens ask what will happen.
+     * Returns {role, number of members the coach has (0 for a member), short description}, or null.
+     */
+    static String[] removalInfo(String username) {
+        if (!allowed("remove account", "owner")) {
+            return null;
+        }
+        int u = Data.findUser(username.trim());
+        if (u == -1) {
+            error = "No account with that username.";
+            return null;
+        }
+        if (u == currentUser || Data.userRole[u].equals("owner")) {
+            error = "The owner account cannot be removed.";
+            return null;
+        }
+        if (Data.userRole[u].equals("member")) {
+            int m = Data.findMember(Data.userMember[u]);
+            String who = (m == -1) ? Data.userName[u] : Data.memName[m] + " (member " + Data.memId[m] + ")";
+            return new String[]{"member", "0", who + ": the member, their login, visits and reviews will be deleted."};
+        }
+        int count = 0;
+        for (int i = 0; i < Data.memCount; i++) {
+            if (Data.memTrainer[i] == u + 1) {
+                count++;
+            }
+        }
+        return new String[]{"trainer", String.valueOf(count), "Coach " + Data.userName[u]
+                + ": the login, clock-ins and reviews about this coach will be deleted. Members assigned: " + count + "."};
+    }
+
+    /**
+     * Owner only. Removes a member (with their login, visits and reviews) or a coach (with their login,
+     * clock-ins and the reviews about them). A coach who still has members needs another coach to take them over.
+     */
+    static String removeAccount(String username, String takeoverUsername) {
+        if (!allowed("remove account", "owner")) {
+            return error;
+        }
+        username = username.trim();
+        int u = Data.findUser(username);
+        if (u == -1) {
+            return "No account with that username.";
+        }
+        if (u == currentUser || Data.userRole[u].equals("owner")) {
+            return "The owner account cannot be removed.";
+        }
+        String name = Data.userName[u];
+        String message;
+
+        if (Data.userRole[u].equals("member")) {
+            int memberId = Data.userMember[u];
+            int m = Data.findMember(memberId);
+            if (m != -1) {
+                Data.removeVisitsOfMember(memberId);
+                Data.removeReviews(memberId, 0);
+                Data.removeMemberAt(m);
+            }
+            Data.removeUserAt(u);
+            if (currentUser > u) {
+                currentUser--;
+            }
+            Security.audit("MEMBER_REMOVED by=" + currentName() + " memberId=" + memberId
+                    + " user=" + Security.cleanForLog(name));
+            message = "Done. Member " + name + " and all their records were removed.";
+        } else {
+            int trainerId = u + 1;
+            int count = 0;
+            for (int i = 0; i < Data.memCount; i++) {
+                if (Data.memTrainer[i] == trainerId) {
+                    count++;
+                }
+            }
+            int r = -1;
+            if (count > 0) {
+                r = Data.findUser(takeoverUsername.trim());
+                if (r == -1 || r == u || !Data.userRole[r].equals("trainer")) {
+                    return "This coach has " + count + " member(s). Choose another coach to take them over.";
+                }
+                for (int i = 0; i < Data.memCount; i++) {
+                    if (Data.memTrainer[i] == trainerId) {
+                        Data.memTrainer[i] = r + 1;
+                    }
+                }
+            }
+            String newCoach = (r == -1) ? "" : Data.userName[r];
+            Data.removeStaffOfUser(trainerId);
+            Data.removeReviews(0, trainerId);
+            Data.removeUserAt(u);
+            if (currentUser > u) {
+                currentUser--;
+            }
+            Security.audit("TRAINER_REMOVED by=" + currentName() + " trainer=" + Security.cleanForLog(name)
+                    + " membersMovedTo=" + Security.cleanForLog(newCoach));
+            message = "Done. Coach " + name + " was removed."
+                    + (count > 0 ? " Their " + count + " member(s) now have " + newCoach + "." : "");
+        }
+
+        boolean saved = Data.saveUsers() && Data.saveMembers() && Data.saveVisits()
+                && Data.saveStaff() && Data.saveReviews();
+        if (!saved) {
+            return "The account was removed but the files could not be saved to disk.";
+        }
+        return message;
+    }
+
     /** Rows of: username, role, status. */
     static String[][] accounts() {
         if (!allowed("list accounts", "owner")) {
@@ -349,12 +456,13 @@ public class Service {
         return rows;
     }
 
-    static String registerMember(String name, String phone, int months, int trainerId, String payText) {
+    static String registerMember(String name, String phone, int months, int trainerId, String payText, String username) {
         if (!allowed("register member", "owner")) {
             return error;
         }
         name = name.trim();
         phone = phone.trim();
+        username = username.trim();
         String problem = Security.nameError(name);
         if (problem == null) {
             problem = Security.phoneError(phone);
@@ -370,6 +478,12 @@ public class Service {
         if (problem == null && payment == -1) {
             problem = "The payment must be a number above 0 and at most 100000.";
         }
+        if (problem == null && !username.isEmpty()) {
+            problem = Security.usernameError(username);
+            if (problem == null && Data.findUser(username) != -1) {
+                problem = "That username is already taken.";
+            }
+        }
         if (problem == null && (Data.memCount >= Data.MAX_MEMBERS || Data.userCount >= Data.MAX_USERS)) {
             problem = "The system is full.";
         }
@@ -384,9 +498,8 @@ public class Service {
 
         int index = Data.memCount;
         int id = (index == 0) ? 1 : Data.memId[index - 1] + 1;
-        String username = "member" + id;
-        while (Data.findUser(username) != -1) {
-            username = username + "x";
+        if (username.isEmpty()) {            // no username typed: build it from the member's name
+            username = usernameFromName(name, id);
         }
         String temp = Security.generateTempPassword();
         String salt = Security.newSalt();
@@ -407,6 +520,37 @@ public class Service {
         }
         return "Done. " + name + " is member " + id + ". Login: " + username + "   Temporary password: " + temp
                 + "   (shown only once). Valid through " + Data.memExpiry[index] + ".";
+    }
+
+    /**
+     * Makes a login name from the member's name: "Ahmed Hassan" becomes "ahmedhassan".
+     * Only English letters and digits are kept. If nothing usable is left (for example an Arabic
+     * name) or the name is taken, the member's ID number is used so the username is always unique.
+     */
+    private static String usernameFromName(String name, int id) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = Character.toLowerCase(name.charAt(i));
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                sb.append(c);
+            }
+        }
+        String base = sb.toString();
+        if (base.length() > 20) {
+            base = base.substring(0, 20);
+        }
+        if (base.length() < 3) {
+            base = "member" + id;
+        }
+        String candidate = base;
+        int n = 2;
+        while (Data.findUser(candidate) != -1) {
+            String suffix = String.valueOf(n);
+            String start = base.length() + suffix.length() > 20 ? base.substring(0, 20 - suffix.length()) : base;
+            candidate = start + suffix;
+            n++;
+        }
+        return candidate;
     }
 
     static String renewMembership(String idText, int months, String payText) {
@@ -594,6 +738,11 @@ public class Service {
         if (index == -1) {
             return error;
         }
+        return recordVisit(index, "CHECK_IN by=" + currentName());
+    }
+
+    /** The shared rules for a visit: not expired, once per day, room in the log. */
+    private static String recordVisit(int index, String auditText) {
         LocalDate today = LocalDate.now();
         if (Data.memExpiry[index].isBefore(today)) {
             return Data.memName[index] + "'s membership expired on " + Data.memExpiry[index]
@@ -611,8 +760,65 @@ public class Service {
         Data.visitDate[Data.visitCount] = today;
         Data.visitCount++;
         Data.saveVisits();
-        Security.audit("CHECK_IN by=" + currentName() + " memberId=" + Data.memId[index]);
+        Security.audit(auditText + " memberId=" + Data.memId[index]);
         return "Done. " + Data.memName[index] + " checked in on " + today + ".";
+    }
+
+    /** A trainer records their own attendance: one button, once per day. */
+    static String coachClockIn() {
+        if (!allowed("coach clock in", "trainer")) {
+            return error;
+        }
+        int userId = currentUser + 1;
+        LocalDate today = LocalDate.now();
+        for (int i = 0; i < Data.staffCount; i++) {
+            if (Data.staffUser[i] == userId && Data.staffDate[i].equals(today)) {
+                return "You already clocked in today at " + Data.staffTime[i] + ".";
+            }
+        }
+        if (Data.staffCount >= Data.MAX_STAFF) {
+            return "The coach attendance log is full.";
+        }
+        String time = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+        Data.staffUser[Data.staffCount] = userId;
+        Data.staffDate[Data.staffCount] = today;
+        Data.staffTime[Data.staffCount] = time;
+        Data.staffCount++;
+        Data.saveStaff();
+        Security.audit("COACH_CLOCK_IN user=" + currentName());
+        return "Done. You clocked in on " + today + " at " + time + ".";
+    }
+
+    /** Rows of: date, time. A trainer's own coach attendance, newest first. */
+    static String[][] myCoachAttendance() {
+        if (!allowed("view my coach attendance", "trainer")) {
+            return null;
+        }
+        int count = 0;
+        String[][] rows = new String[Data.staffCount][];
+        for (int i = Data.staffCount - 1; i >= 0; i--) {
+            if (Data.staffUser[i] == currentUser + 1) {
+                rows[count] = new String[]{Data.staffDate[i].toString(), Data.staffTime[i]};
+                count++;
+            }
+        }
+        return trim(rows, count);
+    }
+
+    /** Rows of: coach, time. Which coaches clocked in on a date. Owner only. */
+    static String[][] coachAttendance(LocalDate date) {
+        if (!allowed("view coach attendance", "owner")) {
+            return null;
+        }
+        int count = 0;
+        String[][] rows = new String[Data.staffCount][];
+        for (int i = 0; i < Data.staffCount; i++) {
+            if (Data.staffDate[i].equals(date)) {
+                rows[count] = new String[]{Data.userName[Data.staffUser[i] - 1], Data.staffTime[i]};
+                count++;
+            }
+        }
+        return trim(rows, count);
     }
 
     // =====================================================================
@@ -641,6 +847,116 @@ public class Service {
                 {"Valid through", Data.memExpiry[index].toString()},
                 {"Status", Data.status(index)},
                 {"Total visits", String.valueOf(visits)}};
+    }
+
+    /** A member records their own visit: one button. Same rules as a trainer check-in, own record only. */
+    static String selfCheckIn() {
+        if (!allowed("member check in", "member")) {
+            return error;
+        }
+        int index = Data.findMember(Data.userMember[currentUser]);
+        if (index == -1) {
+            return "No membership record was found for this account.";
+        }
+        return recordVisit(index, "SELF_CHECK_IN user=" + currentName());
+    }
+
+    /** The username of the member's own coach, or "" if none. */
+    static String myCoach() {
+        if (!allowed("view my coach", "member")) {
+            return "";
+        }
+        int index = Data.findMember(Data.userMember[currentUser]);
+        if (index == -1) {
+            return "";
+        }
+        return Data.userName[Data.memTrainer[index] - 1];
+    }
+
+    /** A member rates their own coach (1 to 5) and writes a comment. Only the owner can read it. */
+    static String submitReview(int rating, String comment) {
+        if (!allowed("write review", "member")) {
+            return error;
+        }
+        comment = comment.trim();
+        if (rating < 1 || rating > 5) {
+            return "Choose a rating from 1 to 5.";
+        }
+        String problem = Security.commentError(comment);
+        if (problem != null) {
+            return problem;
+        }
+        int index = Data.findMember(Data.userMember[currentUser]);
+        if (index == -1) {
+            return "No membership record was found for this account.";
+        }
+        LocalDate today = LocalDate.now();
+        for (int i = 0; i < Data.revCount; i++) {
+            if (Data.revMember[i] == Data.memId[index] && Data.revDate[i].equals(today)) {
+                return "You already sent a review today. You can send another one tomorrow.";
+            }
+        }
+        if (Data.revCount >= Data.MAX_REVIEWS) {
+            return "The review box is full.";
+        }
+        int n = Data.revCount;
+        Data.revMember[n] = Data.memId[index];
+        Data.revTrainer[n] = Data.memTrainer[index];
+        Data.revDate[n] = today;
+        Data.revRating[n] = rating;
+        Data.revComment[n] = comment;
+        Data.revCount++;
+        Data.saveReviews();
+        Security.audit("REVIEW_SENT user=" + currentName());
+        return "Done. Thank you, your review was sent to the owner.";
+    }
+
+    /** Rows of: date, coach, rating, comment, member. Newest first. Owner only. */
+    static String[][] reviews() {
+        if (!allowed("read reviews", "owner")) {
+            return null;
+        }
+        String[][] rows = new String[Data.revCount][];
+        int k = 0;
+        for (int i = Data.revCount - 1; i >= 0; i--) {
+            int m = Data.findMember(Data.revMember[i]);
+            rows[k] = new String[]{Data.revDate[i].toString(), Data.userName[Data.revTrainer[i] - 1],
+                    Data.revRating[i] + " / 5", Data.revComment[i], Data.memName[m]};
+            k++;
+        }
+        return rows;
+    }
+
+    /** Rows of: coach, number of reviews, average rating. Owner only. */
+    static String[][] reviewSummary() {
+        if (!allowed("read review summary", "owner")) {
+            return null;
+        }
+        int coaches = 0;
+        for (int i = 0; i < Data.userCount; i++) {
+            if (Data.userRole[i].equals("trainer")) {
+                coaches++;
+            }
+        }
+        String[][] rows = new String[coaches][];
+        int k = 0;
+        for (int u = 0; u < Data.userCount; u++) {
+            if (!Data.userRole[u].equals("trainer")) {
+                continue;
+            }
+            int count = 0;
+            int total = 0;
+            for (int i = 0; i < Data.revCount; i++) {
+                if (Data.revTrainer[i] == u + 1) {
+                    count++;
+                    total += Data.revRating[i];
+                }
+            }
+            String average = count == 0 ? "-" : String.format(java.util.Locale.ROOT, "%.1f", (double) total / count);
+            rows[k] = new String[]{Data.userName[u], String.valueOf(count), average};
+            k++;
+        }
+        return rows;
     }
 
     /** Rows of: number, date. */

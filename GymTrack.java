@@ -138,11 +138,13 @@ public class GymTrack {
             System.out.println("2. Renew membership");
             System.out.println("3. Find member");
             System.out.println("4. Expired and soon-to-expire memberships");
-            System.out.println("5. Attendance for a date");
-            System.out.println("6. Manage accounts");
-            System.out.println("7. View audit log");
-            System.out.println("8. Change my password");
-            System.out.println("9. Sign out");
+            System.out.println("5. Member attendance for a date");
+            System.out.println("6. Coach attendance for a date");
+            System.out.println("7. Coach reviews");
+            System.out.println("8. Manage accounts");
+            System.out.println("9. View audit log");
+            System.out.println("10. Change my password");
+            System.out.println("11. Sign out");
             String choice = readLine("Choose: ");
             if (timedOut()) {
                 return;
@@ -158,15 +160,19 @@ public class GymTrack {
             } else if (choice.equals("5")) {
                 showAttendance();
             } else if (choice.equals("6")) {
-                manageAccounts();
+                showCoachAttendance();
             } else if (choice.equals("7")) {
-                showAudit();
+                showReviews();
             } else if (choice.equals("8")) {
-                changePasswordMenu();
+                manageAccounts();
             } else if (choice.equals("9")) {
+                showAudit();
+            } else if (choice.equals("10")) {
+                changePasswordMenu();
+            } else if (choice.equals("11")) {
                 loggedIn = false;
             } else {
-                System.out.println("Please choose a number from 1 to 9.");
+                System.out.println("Please choose a number from 1 to 11.");
             }
             if (Service.currentUser == -1) {
                 loggedIn = false;
@@ -193,7 +199,8 @@ public class GymTrack {
         }
         int trainerId = readInt("Trainer ID: ");
         String payment = readLine("First payment in EGP: ");
-        System.out.println(Service.registerMember(name, phone, months, trainerId, payment));
+        String username = readLine("Login username for the member (press Enter to use the name, e.g. ahmedhassan): ");
+        System.out.println(Service.registerMember(name, phone, months, trainerId, payment, username));
     }
 
     static void renew() {
@@ -228,6 +235,20 @@ public class GymTrack {
         printTable("Attendance on " + date, Service.attendance(date), "Nobody checked in on that date.");
     }
 
+    static void showCoachAttendance() {
+        LocalDate date = readDate("Date (yyyy-MM-dd, press Enter for today): ");
+        if (date == null) {
+            return;
+        }
+        printTable("Coaches who clocked in on " + date + " (coach, time)", Service.coachAttendance(date),
+                "No coach clocked in on that date.");
+    }
+
+    static void showReviews() {
+        printTable("Average rating per coach (coach, reviews, average)", Service.reviewSummary(), "No coaches yet.");
+        printTable("Reviews (date, coach, rating, comment, member)", Service.reviews(), "No reviews yet.");
+    }
+
     static void manageAccounts() {
         boolean back = false;
         while (!back) {
@@ -237,7 +258,8 @@ public class GymTrack {
             System.out.println("2. Reset someone's password");
             System.out.println("3. Unlock an account");
             System.out.println("4. List accounts");
-            System.out.println("5. Back");
+            System.out.println("5. Remove a member or a coach");
+            System.out.println("6. Back");
             String choice = readLine("Choose: ");
             if (timedOut()) {
                 return;
@@ -251,11 +273,37 @@ public class GymTrack {
             } else if (choice.equals("4")) {
                 printTable("Accounts (username, role, status)", Service.accounts(), "No accounts.");
             } else if (choice.equals("5")) {
+                removeAccountMenu();
+            } else if (choice.equals("6")) {
                 back = true;
             } else {
-                System.out.println("Please choose a number from 1 to 5.");
+                System.out.println("Please choose a number from 1 to 6.");
             }
         }
+    }
+
+    /** Asks which account to remove, explains what will happen, and only continues after typing YES. */
+    static void removeAccountMenu() {
+        printTable("Accounts (username, role, status)", Service.accounts(), "No accounts.");
+        String username = readLine("Username of the member or coach to remove: ");
+        String[] info = Service.removalInfo(username);
+        if (info == null) {
+            System.out.println(Service.error);
+            return;
+        }
+        System.out.println(info[2]);
+        String takeover = "";
+        if (info[0].equals("trainer") && !info[1].equals("0")) {
+            printTable("Other coaches (ID, username)", Service.trainers(), "No coaches.");
+            takeover = readLine("Username of the coach who takes over these members: ");
+        }
+        System.out.println("This cannot be undone.");
+        String answer = readLine("Type YES to remove " + username.trim() + ": ");
+        if (!answer.equals("YES")) {
+            System.out.println("Nothing was removed.");
+            return;
+        }
+        System.out.println(Service.removeAccount(username, takeover));
     }
 
     static void showAudit() {
@@ -280,30 +328,36 @@ public class GymTrack {
         while (loggedIn) {
             System.out.println();
             System.out.println("--- Trainer menu ---");
-            System.out.println("1. Check a member in");
-            System.out.println("2. My members");
-            System.out.println("3. Find one of my members");
-            System.out.println("4. Attendance for a date");
-            System.out.println("5. Change my password");
-            System.out.println("6. Sign out");
+            System.out.println("1. Clock in (my attendance)");
+            System.out.println("2. My attendance history");
+            System.out.println("3. Check a member in");
+            System.out.println("4. My members");
+            System.out.println("5. Find one of my members");
+            System.out.println("6. Member attendance for a date");
+            System.out.println("7. Change my password");
+            System.out.println("8. Sign out");
             String choice = readLine("Choose: ");
             if (timedOut()) {
                 return;
             }
             if (choice.equals("1")) {
-                System.out.println(Service.checkIn(readLine("Member ID: ")));
+                System.out.println(Service.coachClockIn());
             } else if (choice.equals("2")) {
-                printTable("My members (ID, name, valid through, status)", Service.myMembers(), "You have no members yet.");
+                printTable("My attendance (date, time)", Service.myCoachAttendance(), "You have not clocked in yet.");
             } else if (choice.equals("3")) {
-                findMember();
+                System.out.println(Service.checkIn(readLine("Member ID: ")));
             } else if (choice.equals("4")) {
-                showAttendance();
+                printTable("My members (ID, name, valid through, status)", Service.myMembers(), "You have no members yet.");
             } else if (choice.equals("5")) {
-                changePasswordMenu();
+                findMember();
             } else if (choice.equals("6")) {
+                showAttendance();
+            } else if (choice.equals("7")) {
+                changePasswordMenu();
+            } else if (choice.equals("8")) {
                 loggedIn = false;
             } else {
-                System.out.println("Please choose a number from 1 to 6.");
+                System.out.println("Please choose a number from 1 to 8.");
             }
             if (Service.currentUser == -1) {
                 loggedIn = false;
@@ -318,15 +372,19 @@ public class GymTrack {
         while (loggedIn) {
             System.out.println();
             System.out.println("--- Member menu ---");
-            System.out.println("1. My membership");
-            System.out.println("2. My visits");
-            System.out.println("3. Change my password");
-            System.out.println("4. Sign out");
+            System.out.println("1. Check in (record my visit)");
+            System.out.println("2. My membership");
+            System.out.println("3. My visits");
+            System.out.println("4. Review my coach");
+            System.out.println("5. Change my password");
+            System.out.println("6. Sign out");
             String choice = readLine("Choose: ");
             if (timedOut()) {
                 return;
             }
             if (choice.equals("1")) {
+                System.out.println(Service.selfCheckIn());
+            } else if (choice.equals("2")) {
                 String[][] rows = Service.myMembership();
                 if (rows == null) {
                     System.out.println(Service.error);
@@ -335,19 +393,33 @@ public class GymTrack {
                         System.out.println(rows[i][0] + ": " + rows[i][1]);
                     }
                 }
-            } else if (choice.equals("2")) {
-                printTable("My visits (number, date)", Service.myVisits(), "No visits yet.");
             } else if (choice.equals("3")) {
-                changePasswordMenu();
+                printTable("My visits (number, date)", Service.myVisits(), "No visits yet.");
             } else if (choice.equals("4")) {
+                reviewCoach();
+            } else if (choice.equals("5")) {
+                changePasswordMenu();
+            } else if (choice.equals("6")) {
                 loggedIn = false;
             } else {
-                System.out.println("Please choose a number from 1 to 4.");
+                System.out.println("Please choose a number from 1 to 6.");
             }
             if (Service.currentUser == -1) {
                 loggedIn = false;
             }
         }
+    }
+
+    static void reviewCoach() {
+        String coach = Service.myCoach();
+        if (coach.isEmpty()) {
+            System.out.println(Service.error);
+            return;
+        }
+        System.out.println("Your coach is " + coach + ". Only the owner can read your review.");
+        int rating = readInt("Rating from 1 (poor) to 5 (excellent): ");
+        String comment = readLine("Your comment: ");
+        System.out.println(Service.submitReview(rating, comment));
     }
 
     // ---------------------------------------------------------------- printing
