@@ -1,1 +1,6 @@
+# compiled Java files (anyone can recreate them with javac)
 *.class
+
+# the program's saved data: accounts (password hashes), members' phone numbers and payments, audit log.
+# This is private data and must NEVER be uploaded to GitHub.
+data/

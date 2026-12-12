@@ -1,644 +1,435 @@
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.Scanner;
 
 /**
- * GymTrack - gym membership and attendance manager (CN4001 project, Milestone 2).
+ * GymTrack - gym membership manager (console version). Run this file to use the program.
  *
- * Roles:  owner   - registers members, records renewals, sees everything
- *         trainer - checks in and looks up ONLY their own assigned members
- *         member  - sees only their own expiry date and visits
- *
- * Everything is kept in simple arrays (no classes), and data is stored in memory only.
+ * Roles: owner, trainer, member.
+ * This file only shows menus and reads what the user types.
+ * All the rules and permission checks are in Service.java, all the saving is in Data.java,
+ * and the security helpers (hashing, validation, audit log) are in Security.java.
  */
 public class GymTrack {
 
-    // ---------- Settings ----------
-    static final int MAX = 100;               // maximum users / members / attendance records
-    static final int MAX_ATTEMPTS = 3;        // failed logins before the account is locked
-    static final long LOCK_MINUTES = 15;      // how long the account stays locked
-    static final int MIN_PASSWORD_LENGTH = 8;
+    static Scanner in = new Scanner(System.in);
+    static final int MAX_INPUT = 100;       // anything longer than this is cut off
 
-    static Scanner input = new Scanner(System.in);
-    static SecureRandom random = new SecureRandom();
-
-    // ---------- User accounts (parallel arrays: index i is one user) ----------
-    static String[] userName = new String[MAX];
-    static String[] userSalt = new String[MAX];
-    static String[] userHash = new String[MAX];     // we never store the real password
-    static String[] userRole = new String[MAX];     // "owner", "trainer" or "member"
-    static int[] userMember = new int[MAX];         // member ID if role is "member", else 0
-    static int[] userFailed = new int[MAX];         // failed login attempts in a row
-    static long[] userLockedUntil = new long[MAX];  // time (milliseconds) when the lock ends
-    static int userCount = 0;
-
-    // ---------- Members (parallel arrays: index i is one member) ----------
-    static int[] memId = new int[MAX];              // always sorted: 1, 2, 3, ...
-    static String[] memName = new String[MAX];
-    static String[] memPhone = new String[MAX];
-    static int[] memTrainer = new int[MAX];         // user ID of the assigned trainer
-    static LocalDate[] memExpiry = new LocalDate[MAX];   // membership is valid THROUGH this day
-    static double[] memPaid = new double[MAX];      // last payment, 0 means unpaid
-    static int memCount = 0;
-
-    // ---------- Attendance log ----------
-    static int[] attMember = new int[MAX * 10];     // member ID
-    static LocalDate[] attDate = new LocalDate[MAX * 10];
-    static int attCount = 0;
-
-    // =====================================================================
-    //  main
-    // =====================================================================
     public static void main(String[] args) {
-        loadSampleData();
-        System.out.println("=== GymTrack ===");
+        System.out.println("=== GymTrack - Gym Membership Manager ===");
+
+        if (!Data.load()) {
+            System.out.println("The data files exist but could not be read, so the program stopped");
+            System.out.println("to protect them. Check the 'data' folder and try again.");
+            return;
+        }
+        if (Data.userCount == 0) {
+            firstRunSetup();
+            if (Data.userCount == 0) {
+                return;
+            }
+        }
 
         boolean running = true;
         while (running) {
             System.out.println();
-            System.out.println("1. Log in");
-            System.out.println("0. Exit");
-            int choice = readInt("Choose: ", 0, 1);
-
-            switch (choice) {
-                case 1:
-                    int user = login();
-                    if (user != -1) {
-                        System.out.println("Welcome, " + userName[user] + " (" + userRole[user] + ").");
-                        if (userRole[user].equals("owner")) {
-                            ownerMenu(user);
-                        } else if (userRole[user].equals("trainer")) {
-                            trainerMenu(user);
-                        } else {
-                            memberMenu(user);
-                        }
-                    }
-                    break;
-                case 0:
-                    running = false;
-                    break;
+            System.out.println("1. Sign in");
+            System.out.println("2. Exit");
+            String choice = readLine("Choose: ");
+            if (choice.equals("1")) {
+                signIn();
+            } else if (choice.equals("2")) {
+                running = false;
+            } else {
+                System.out.println("Please type 1 or 2.");
             }
         }
         System.out.println("Goodbye.");
     }
 
-    // =====================================================================
-    //  Login (hashed passwords + lockout)
-    // =====================================================================
+    // ---------------------------------------------------------------- first run & login
 
-    /** Returns the user's index if login works, or -1 if it fails. */
-    static int login() {
-        String name = readLine("Username: ");
+    static void firstRunSetup() {
+        System.out.println();
+        System.out.println("First run: create the owner account.");
+        System.out.println("(Username: 3-20 letters/digits. Password: at least 8 characters with a letter and a digit.)");
+        boolean done = false;
+        while (!done) {
+            String username = readLine("Owner username: ");
+            String password = readPassword("Choose a password: ");
+            String confirm = readPassword("Type it again: ");
+            String result = Service.setupOwner(username, password, confirm);
+            System.out.println(result);
+            done = Service.isGood(result);
+        }
+    }
+
+    static void signIn() {
+        String username = readLine("Username: ");
         String password = readPassword("Password: ");
-
-        int u = findUser(name);
-
-        // Locked account? Even the correct password is refused until the lock ends.
-        if (u != -1 && userLockedUntil[u] > System.currentTimeMillis()) {
-            long minutesLeft = (userLockedUntil[u] - System.currentTimeMillis()) / 60000 + 1;
-            System.out.println("This account is locked. Try again in about " + minutesLeft + " minute(s).");
-            return -1;
+        String result = Service.login(username, password);
+        if (!Service.isGood(result)) {
+            System.out.println(result);
+            return;
         }
+        System.out.println("Welcome, " + Service.username() + "!");
 
-        // Correct username and password?
-        if (u != -1 && hashPassword(userSalt[u], password).equals(userHash[u])) {
-            userFailed[u] = 0;
-            return u;
-        }
-
-        // Wrong login. The message is the same whether the username or password was wrong.
-        if (u != -1) {
-            userFailed[u]++;
-            if (userFailed[u] >= MAX_ATTEMPTS) {
-                userLockedUntil[u] = System.currentTimeMillis() + LOCK_MINUTES * 60 * 1000;
-                userFailed[u] = 0;
+        if (Service.mustChangePassword()) {
+            System.out.println("You are using a temporary password. Please choose your own password now.");
+            if (!forcePasswordChange()) {
+                Service.logout();
+                return;
             }
         }
-        System.out.println("Invalid username or password.");
-        return -1;
+
+        String role = Service.role();
+        if (role.equals("owner")) {
+            ownerMenu();
+        } else if (role.equals("trainer")) {
+            trainerMenu();
+        } else {
+            memberMenu();
+        }
+        Service.logout();
     }
 
-    /** Loop through all users to find a username. Returns the index or -1. */
-    static int findUser(String name) {
-        for (int i = 0; i < userCount; i++) {
-            if (userName[i].equalsIgnoreCase(name)) {
-                return i;
+    /** Returns true when the password was changed. Gives up after 3 failed tries. */
+    static boolean forcePasswordChange() {
+        for (int tries = 0; tries < 3; tries++) {
+            String current = readPassword("Current (temporary) password: ");
+            String first = readPassword("New password: ");
+            String second = readPassword("New password again: ");
+            String result = Service.changePassword(current, first, second);
+            System.out.println(result);
+            if (Service.isGood(result)) {
+                return true;
+            }
+            if (Service.currentUser == -1) {
+                return false;
             }
         }
-        return -1;
+        return false;
     }
 
-    /** Turns salt + password into a SHA-256 hash (hex text). */
-    static String hashPassword(String salt, String password) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = md.digest((salt + password).getBytes(StandardCharsets.UTF_8));
-            String hex = "";
-            for (int i = 0; i < bytes.length; i++) {
-                hex = hex + String.format("%02x", bytes[i]);
-            }
-            return hex;
-        } catch (Exception e) {
-            // Should never happen. Stop safely instead of continuing with a broken hash.
-            System.out.println("Internal error. The program will close.");
-            System.exit(1);
-            return "";
+    static void changePasswordMenu() {
+        String current = readPassword("Current password: ");
+        String first = readPassword("New password: ");
+        String second = readPassword("New password again: ");
+        System.out.println(Service.changePassword(current, first, second));
+    }
+
+    /** Called after every menu choice. Returns true if the session has timed out. */
+    static boolean timedOut() {
+        if (Service.sessionExpired()) {
+            System.out.println();
+            System.out.println("You were signed out because of inactivity.");
+            return true;
         }
+        return false;
     }
 
-    /** Makes a random salt so two people with the same password get different hashes. */
-    static String newSalt() {
-        return Long.toHexString(random.nextLong()) + Long.toHexString(random.nextLong());
-    }
+    // ---------------------------------------------------------------- owner
 
-    /** Adds a user account. Returns the new user's ID (index + 1). */
-    static int addUser(String name, String password, String role, int memberId) {
-        int u = userCount;
-        userName[u] = name;
-        userSalt[u] = newSalt();
-        userHash[u] = hashPassword(userSalt[u], password);
-        userRole[u] = role;
-        userMember[u] = memberId;
-        userFailed[u] = 0;
-        userLockedUntil[u] = 0;
-        userCount++;
-        return u + 1;
-    }
-
-    // =====================================================================
-    //  Menus (loop + switch)
-    // =====================================================================
-
-    static void ownerMenu(int user) {
+    static void ownerMenu() {
         boolean loggedIn = true;
         while (loggedIn) {
             System.out.println();
             System.out.println("--- Owner menu ---");
-            System.out.println("1. Register member");
+            System.out.println("1. Register new member");
             System.out.println("2. Renew membership");
             System.out.println("3. Find member");
-            System.out.println("4. Review expiries");
-            System.out.println("5. View attendance by date");
-            System.out.println("0. Log out");
-            int choice = readInt("Choose: ", 0, 5);
-
-            switch (choice) {
-                case 1: registerMember(); break;
-                case 2: renewMembership(); break;
-                case 3: findMember(user); break;
-                case 4: reviewExpiries(); break;
-                case 5: viewAttendanceByDate(user); break;
-                case 0: loggedIn = false; break;
+            System.out.println("4. Expired and soon-to-expire memberships");
+            System.out.println("5. Attendance for a date");
+            System.out.println("6. Manage accounts");
+            System.out.println("7. View audit log");
+            System.out.println("8. Change my password");
+            System.out.println("9. Sign out");
+            String choice = readLine("Choose: ");
+            if (timedOut()) {
+                return;
+            }
+            if (choice.equals("1")) {
+                registerMember();
+            } else if (choice.equals("2")) {
+                renew();
+            } else if (choice.equals("3")) {
+                findMember();
+            } else if (choice.equals("4")) {
+                showExpiries();
+            } else if (choice.equals("5")) {
+                showAttendance();
+            } else if (choice.equals("6")) {
+                manageAccounts();
+            } else if (choice.equals("7")) {
+                showAudit();
+            } else if (choice.equals("8")) {
+                changePasswordMenu();
+            } else if (choice.equals("9")) {
+                loggedIn = false;
+            } else {
+                System.out.println("Please choose a number from 1 to 9.");
+            }
+            if (Service.currentUser == -1) {
+                loggedIn = false;
             }
         }
     }
 
-    static void trainerMenu(int user) {
+    static void registerMember() {
+        String[][] trainers = Service.trainers();
+        if (trainers == null) {
+            System.out.println(Service.error);
+            return;
+        }
+        if (trainers.length == 0) {
+            System.out.println("There are no trainers yet. Add a trainer first (Manage accounts).");
+            return;
+        }
+        String name = readLine("Member name: ");
+        String phone = readLine("Phone (11 digits, e.g. 01012345678): ");
+        int months = readInt("Plan in months (1, 3, 6 or 12): ");
+        System.out.println("Trainers:");
+        for (int i = 0; i < trainers.length; i++) {
+            System.out.println("  " + trainers[i][0] + " - " + trainers[i][1]);
+        }
+        int trainerId = readInt("Trainer ID: ");
+        String payment = readLine("First payment in EGP: ");
+        System.out.println(Service.registerMember(name, phone, months, trainerId, payment));
+    }
+
+    static void renew() {
+        String id = readLine("Member ID: ");
+        int months = readInt("Plan in months (1, 3, 6 or 12): ");
+        String payment = readLine("Payment in EGP: ");
+        System.out.println(Service.renewMembership(id, months, payment));
+    }
+
+    static void findMember() {
+        String id = readLine("Member ID: ");
+        String[][] rows = Service.memberDetails(id);
+        if (rows == null) {
+            System.out.println(Service.error);
+            return;
+        }
+        for (int i = 0; i < rows.length; i++) {
+            System.out.println(rows[i][0] + ": " + rows[i][1]);
+        }
+    }
+
+    static void showExpiries() {
+        printTable("Expired memberships", Service.expiries(true), "No expired memberships.");
+        printTable("Expiring in the next 7 days", Service.expiries(false), "None expiring soon.");
+    }
+
+    static void showAttendance() {
+        LocalDate date = readDate("Date (yyyy-MM-dd, press Enter for today): ");
+        if (date == null) {
+            return;
+        }
+        printTable("Attendance on " + date, Service.attendance(date), "Nobody checked in on that date.");
+    }
+
+    static void manageAccounts() {
+        boolean back = false;
+        while (!back) {
+            System.out.println();
+            System.out.println("--- Manage accounts ---");
+            System.out.println("1. Add a trainer");
+            System.out.println("2. Reset someone's password");
+            System.out.println("3. Unlock an account");
+            System.out.println("4. List accounts");
+            System.out.println("5. Back");
+            String choice = readLine("Choose: ");
+            if (timedOut()) {
+                return;
+            }
+            if (choice.equals("1")) {
+                System.out.println(Service.addTrainer(readLine("New trainer username: ")));
+            } else if (choice.equals("2")) {
+                System.out.println(Service.resetPassword(readLine("Username: ")));
+            } else if (choice.equals("3")) {
+                System.out.println(Service.unlockAccount(readLine("Username: ")));
+            } else if (choice.equals("4")) {
+                printTable("Accounts (username, role, status)", Service.accounts(), "No accounts.");
+            } else if (choice.equals("5")) {
+                back = true;
+            } else {
+                System.out.println("Please choose a number from 1 to 5.");
+            }
+        }
+    }
+
+    static void showAudit() {
+        String[] lines = Service.auditLines();
+        if (lines == null) {
+            System.out.println(Service.error);
+            return;
+        }
+        System.out.println("--- Recent audit log ---");
+        if (lines.length == 0) {
+            System.out.println("(empty)");
+        }
+        for (int i = 0; i < lines.length; i++) {
+            System.out.println(lines[i]);
+        }
+    }
+
+    // ---------------------------------------------------------------- trainer
+
+    static void trainerMenu() {
         boolean loggedIn = true;
         while (loggedIn) {
             System.out.println();
             System.out.println("--- Trainer menu ---");
-            System.out.println("1. Check in a member");
-            System.out.println("2. Find member");
-            System.out.println("3. View attendance by date");
-            System.out.println("0. Log out");
-            int choice = readInt("Choose: ", 0, 3);
-
-            switch (choice) {
-                case 1: checkIn(user); break;
-                case 2: findMember(user); break;
-                case 3: viewAttendanceByDate(user); break;
-                case 0: loggedIn = false; break;
+            System.out.println("1. Check a member in");
+            System.out.println("2. My members");
+            System.out.println("3. Find one of my members");
+            System.out.println("4. Attendance for a date");
+            System.out.println("5. Change my password");
+            System.out.println("6. Sign out");
+            String choice = readLine("Choose: ");
+            if (timedOut()) {
+                return;
+            }
+            if (choice.equals("1")) {
+                System.out.println(Service.checkIn(readLine("Member ID: ")));
+            } else if (choice.equals("2")) {
+                printTable("My members (ID, name, valid through, status)", Service.myMembers(), "You have no members yet.");
+            } else if (choice.equals("3")) {
+                findMember();
+            } else if (choice.equals("4")) {
+                showAttendance();
+            } else if (choice.equals("5")) {
+                changePasswordMenu();
+            } else if (choice.equals("6")) {
+                loggedIn = false;
+            } else {
+                System.out.println("Please choose a number from 1 to 6.");
+            }
+            if (Service.currentUser == -1) {
+                loggedIn = false;
             }
         }
     }
 
-    static void memberMenu(int user) {
+    // ---------------------------------------------------------------- member
+
+    static void memberMenu() {
         boolean loggedIn = true;
         while (loggedIn) {
             System.out.println();
             System.out.println("--- Member menu ---");
             System.out.println("1. My membership");
-            System.out.println("2. My attendance history");
-            System.out.println("0. Log out");
-            int choice = readInt("Choose: ", 0, 2);
-
-            switch (choice) {
-                case 1: showMyMembership(user); break;
-                case 2: showMyAttendance(user); break;
-                case 0: loggedIn = false; break;
-            }
-        }
-    }
-
-    // =====================================================================
-    //  Features
-    // =====================================================================
-
-    /** Owner: add a new member and give them a login. */
-    static void registerMember() {
-        if (memCount >= MAX || userCount >= MAX) {
-            System.out.println("The system is full. Cannot add more members.");
-            return;
-        }
-
-        String name = readName("Member name: ");
-        String phone = readPhone("Phone (11 digits, starts with 01): ");
-        int months = readPlan("Plan in months (1, 3, 6 or 12): ");
-
-        // Show the trainers so the owner can pick one
-        System.out.println("Trainers:");
-        for (int i = 0; i < userCount; i++) {
-            if (userRole[i].equals("trainer")) {
-                System.out.println("  " + (i + 1) + " - " + userName[i]);
-            }
-        }
-        int trainerId = readTrainerId("Trainer ID: ");
-        String password = readNewPassword("Starting password for the member's login: ");
-
-        int index = memCount;
-        memId[index] = index + 1;                  // IDs stay sorted, which binary search needs
-        memName[index] = name;
-        memPhone[index] = phone;
-        memTrainer[index] = trainerId;
-        memExpiry[index] = LocalDate.now().plusMonths(months);
-        memPaid[index] = 0;
-        memCount++;
-
-        String username = "m" + memId[index];
-        addUser(username, password, "member", memId[index]);
-
-        System.out.println("Member registered. ID: " + memId[index] + ", login username: " + username);
-        System.out.println("Valid through " + memExpiry[index] + ". Payment status: Unpaid.");
-    }
-
-    /** Owner: record a payment and extend the membership. */
-    static void renewMembership() {
-        int index = askForMember("Member ID: ", -1);
-        if (index == -1) {
-            return;
-        }
-        int months = readPlan("Plan in months (1, 3, 6 or 12): ");
-        double payment = readMoney("Payment amount (EGP): ");
-
-        // If still active, add the months after the current expiry. If expired, start from today.
-        LocalDate start = memExpiry[index];
-        if (start.isBefore(LocalDate.now())) {
-            start = LocalDate.now();
-        }
-        memExpiry[index] = start.plusMonths(months);
-        memPaid[index] = payment;
-
-        System.out.println("Renewed " + memName[index] + ". New expiry: " + memExpiry[index]);
-    }
-
-    /** Owner and trainer: look up one member (trainers only see their own members). */
-    static void findMember(int user) {
-        int index = askForMember("Member ID: ", user);
-        if (index == -1) {
-            return;
-        }
-        System.out.println("ID:            " + memId[index]);
-        System.out.println("Name:          " + memName[index]);
-        System.out.println("Valid through: " + memExpiry[index] + statusText(index));
-
-        // Phone and payment are private: only the owner sees them.
-        if (userRole[user].equals("owner")) {
-            System.out.println("Phone:         " + memPhone[index]);
-            System.out.println("Trainer:       " + userName[memTrainer[index] - 1]);
-            if (memPaid[index] > 0) {
-                System.out.println("Payment:       Paid (" + memPaid[index] + " EGP)");
-            } else {
-                System.out.println("Payment:       Unpaid");
-            }
-        }
-    }
-
-    /** Owner: list expired members or members expiring within 7 days. */
-    static void reviewExpiries() {
-        System.out.println("1. Already expired");
-        System.out.println("2. Expiring in the next 7 days");
-        int choice = readInt("Choose: ", 1, 2);
-
-        LocalDate today = LocalDate.now();
-        LocalDate limit = today.plusDays(7);
-        int found = 0;
-
-        for (int i = 0; i < memCount; i++) {
-            boolean show = false;
-            if (choice == 1 && memExpiry[i].isBefore(today)) {
-                show = true;
-            } else if (choice == 2 && !memExpiry[i].isBefore(today) && !memExpiry[i].isAfter(limit)) {
-                show = true;
-            }
-            if (show) {
-                System.out.println(memId[i] + " - " + memName[i] + " - valid through " + memExpiry[i]
-                        + " - phone " + memPhone[i]);
-                found++;
-            }
-        }
-        if (found == 0) {
-            System.out.println("No members match.");
-        }
-    }
-
-    /** Trainer: record a visit for one of their own members. */
-    static void checkIn(int user) {
-        int index = askForMember("Member ID: ", user);
-        if (index == -1) {
-            return;
-        }
-        LocalDate today = LocalDate.now();
-
-        if (memExpiry[index].isBefore(today)) {
-            System.out.println("Not allowed: membership expired on " + memExpiry[index] + ". Renewal required.");
-            return;
-        }
-        // Only one check-in per member per day
-        for (int i = 0; i < attCount; i++) {
-            if (attMember[i] == memId[index] && attDate[i].equals(today)) {
-                System.out.println("This member is already checked in today.");
+            System.out.println("2. My visits");
+            System.out.println("3. Change my password");
+            System.out.println("4. Sign out");
+            String choice = readLine("Choose: ");
+            if (timedOut()) {
                 return;
             }
+            if (choice.equals("1")) {
+                String[][] rows = Service.myMembership();
+                if (rows == null) {
+                    System.out.println(Service.error);
+                } else {
+                    for (int i = 0; i < rows.length; i++) {
+                        System.out.println(rows[i][0] + ": " + rows[i][1]);
+                    }
+                }
+            } else if (choice.equals("2")) {
+                printTable("My visits (number, date)", Service.myVisits(), "No visits yet.");
+            } else if (choice.equals("3")) {
+                changePasswordMenu();
+            } else if (choice.equals("4")) {
+                loggedIn = false;
+            } else {
+                System.out.println("Please choose a number from 1 to 4.");
+            }
+            if (Service.currentUser == -1) {
+                loggedIn = false;
+            }
         }
-        if (attCount >= attMember.length) {
-            System.out.println("The attendance log is full.");
+    }
+
+    // ---------------------------------------------------------------- printing
+
+    static void printTable(String title, String[][] rows, String emptyMessage) {
+        System.out.println("--- " + title + " ---");
+        if (rows == null) {
+            System.out.println(Service.error);
             return;
         }
-        attMember[attCount] = memId[index];
-        attDate[attCount] = today;
-        attCount++;
-        System.out.println("Attendance recorded for " + memName[index] + " on " + today + ".");
-    }
-
-    /** Owner (all members) or trainer (own members): who came on a date. */
-    static void viewAttendanceByDate(int user) {
-        LocalDate date = readDate("Date (yyyy-MM-dd): ");
-        int found = 0;
-
-        for (int i = 0; i < attCount; i++) {
-            if (!attDate[i].equals(date)) {
-                continue;     // not this date, skip it
+        if (rows.length == 0) {
+            System.out.println(emptyMessage);
+            return;
+        }
+        for (int i = 0; i < rows.length; i++) {
+            String line = "";
+            for (int j = 0; j < rows[i].length; j++) {
+                line = line + (j == 0 ? "" : " | ") + rows[i][j];
             }
-            int m = binarySearch(memId, attMember[i], 0, memCount - 1);
-            boolean allowed = userRole[user].equals("owner") || memTrainer[m] == user + 1;
-            if (allowed) {
-                System.out.println(memId[m] + " - " + memName[m]);
-                found++;
-            }
-        }
-        System.out.println("Total on " + date + ": " + found);
-    }
-
-    /** Member: see own expiry. */
-    static void showMyMembership(int user) {
-        int index = binarySearch(memId, userMember[user], 0, memCount - 1);
-        System.out.println("Name:          " + memName[index]);
-        System.out.println("Valid through: " + memExpiry[index] + statusText(index));
-    }
-
-    /** Member: see own visits. */
-    static void showMyAttendance(int user) {
-        int found = 0;
-        for (int i = 0; i < attCount; i++) {
-            if (attMember[i] == userMember[user]) {
-                System.out.println(attDate[i]);
-                found++;
-            }
-        }
-        System.out.println("Total visits: " + found);
-    }
-
-    // =====================================================================
-    //  Recursion: binary search on the sorted member IDs
-    // =====================================================================
-
-    /** Returns the index of target in ids[low..high], or -1 if it is not there. */
-    static int binarySearch(int[] ids, int target, int low, int high) {
-        if (low > high) {
-            return -1;                       // base case: not found
-        }
-        int mid = (low + high) / 2;
-        if (ids[mid] == target) {
-            return mid;                      // base case: found
-        } else if (target < ids[mid]) {
-            return binarySearch(ids, target, low, mid - 1);    // search the left half
-        } else {
-            return binarySearch(ids, target, mid + 1, high);   // search the right half
+            System.out.println(line);
         }
     }
 
-    /**
-     * Asks for a member ID and returns the member's index, or -1 if not allowed.
-     * If user is -1 the caller is the owner. If user is a trainer, only their own members are allowed.
-     * A trainer asking for someone else's member gets the same message as "not found".
-     */
-    static int askForMember(String prompt, int user) {
-        int id = readInt(prompt, 1, 100000);
-        int index = binarySearch(memId, id, 0, memCount - 1);
+    // ---------------------------------------------------------------- safe input
 
-        if (index == -1) {
-            System.out.println("No member found with that ID.");
-            return -1;
-        }
-        if (user != -1 && userRole[user].equals("trainer") && memTrainer[index] != user + 1) {
-            System.out.println("No member found with that ID.");
-            return -1;
-        }
-        return index;
-    }
-
-    /** Text like " (ACTIVE)" or " (EXPIRED)". */
-    static String statusText(int index) {
-        if (memExpiry[index].isBefore(LocalDate.now())) {
-            return "  (EXPIRED)";
-        }
-        return "  (ACTIVE)";
-    }
-
-    // =====================================================================
-    //  Input methods: each one repeats until the user types something valid
-    // =====================================================================
-
-    /** Reads one line. If the input has ended (no more lines), close the program safely. */
+    /** Reads one line. Very long input is cut off. If the input ends, the program exits safely. */
     static String readLine(String prompt) {
         System.out.print(prompt);
-        if (!input.hasNextLine()) {
+        if (!in.hasNextLine()) {
             System.out.println();
             System.out.println("No more input. Goodbye.");
             System.exit(0);
         }
-        return input.nextLine().trim();
+        String line = in.nextLine();
+        if (line.length() > MAX_INPUT) {
+            line = line.substring(0, MAX_INPUT);
+        }
+        return line;
     }
 
-    /** Password prompt. Hides what you type when run in a real terminal. */
+    /** Passwords are hidden while typing when the program runs in a real terminal. */
     static String readPassword(String prompt) {
-        if (System.console() != null) {
-            char[] chars = System.console().readPassword(prompt);
-            if (chars == null) {
-                return "";
-            }
-            return new String(chars);
+        java.io.Console console = System.console();
+        if (console == null) {
+            return readLine(prompt);
         }
-        return readLine(prompt);
+        char[] chars = console.readPassword(prompt);
+        if (chars == null) {
+            System.out.println("No more input. Goodbye.");
+            System.exit(0);
+        }
+        String text = new String(chars);
+        java.util.Arrays.fill(chars, ' ');
+        if (text.length() > MAX_INPUT) {
+            text = text.substring(0, MAX_INPUT);
+        }
+        return text;
     }
 
-    /** Whole number between min and max. */
-    static int readInt(String prompt, int min, int max) {
+    /** Asks until the user types a whole number (the range is checked by Service). */
+    static int readInt(String prompt) {
         while (true) {
-            String text = readLine(prompt);
+            String text = readLine(prompt).trim();
             try {
-                int number = Integer.parseInt(text);
-                if (number >= min && number <= max) {
-                    return number;
-                }
-                System.out.println("Please enter a number from " + min + " to " + max + ".");
+                return Integer.parseInt(text);
             } catch (NumberFormatException e) {
-                System.out.println("That is not a valid number. Try again.");
+                System.out.println("Please type a whole number.");
             }
         }
     }
 
-    /** Money amount greater than 0. */
-    static double readMoney(String prompt) {
-        while (true) {
-            String text = readLine(prompt);
-            try {
-                double amount = Double.parseDouble(text);
-                if (amount > 0 && amount <= 100000) {
-                    return amount;
-                }
-                System.out.println("The amount must be more than 0 and at most 100000.");
-            } catch (NumberFormatException e) {
-                System.out.println("That is not a valid amount. Try again.");
-            }
-        }
-    }
-
-    /** Only 1, 3, 6 or 12. */
-    static int readPlan(String prompt) {
-        while (true) {
-            int months = readInt(prompt, 1, 12);
-            if (months == 1 || months == 3 || months == 6 || months == 12) {
-                return months;
-            }
-            System.out.println("The plan must be 1, 3, 6 or 12 months.");
-        }
-    }
-
-    /** A date that is not in the future. */
+    /** Asks for a date. Enter alone means today. Returns null (after a message) if it is invalid. */
     static LocalDate readDate(String prompt) {
-        while (true) {
-            String text = readLine(prompt);
-            try {
-                LocalDate date = LocalDate.parse(text);
-                if (date.isAfter(LocalDate.now())) {
-                    System.out.println("The date cannot be in the future.");
-                } else {
-                    return date;
-                }
-            } catch (DateTimeParseException e) {
-                System.out.println("Please use the format yyyy-MM-dd, for example 2026-11-30.");
-            }
+        String text = readLine(prompt).trim();
+        if (text.isEmpty()) {
+            return LocalDate.now();
         }
-    }
-
-    /** 1 to 40 characters, letters and spaces only. */
-    static String readName(String prompt) {
-        while (true) {
-            String name = readLine(prompt);
-            boolean ok = name.length() >= 1 && name.length() <= 40;
-            for (int i = 0; i < name.length(); i++) {
-                char c = name.charAt(i);
-                if (!Character.isLetter(c) && c != ' ') {
-                    ok = false;
-                }
-            }
-            if (ok) {
-                return name;
-            }
-            System.out.println("The name must be 1 to 40 letters (spaces allowed).");
+        try {
+            return LocalDate.parse(text);
+        } catch (java.time.format.DateTimeParseException e) {
+            System.out.println("That is not a valid date. Use yyyy-MM-dd, for example 2026-12-12.");
+            return null;
         }
-    }
-
-    /** Local phone number: 11 digits starting with 01. */
-    static String readPhone(String prompt) {
-        while (true) {
-            String phone = readLine(prompt);
-            boolean ok = phone.length() == 11 && phone.startsWith("01");
-            for (int i = 0; i < phone.length(); i++) {
-                if (!Character.isDigit(phone.charAt(i))) {
-                    ok = false;
-                }
-            }
-            if (ok) {
-                return phone;
-            }
-            System.out.println("The phone must be 11 digits and start with 01.");
-        }
-    }
-
-    /** The ID must belong to an existing trainer. */
-    static int readTrainerId(String prompt) {
-        while (true) {
-            int id = readInt(prompt, 1, MAX);
-            if (id <= userCount && userRole[id - 1].equals("trainer")) {
-                return id;
-            }
-            System.out.println("That is not a trainer ID. Choose one from the list.");
-        }
-    }
-
-    /** At least 8 characters with a letter and a digit. */
-    static String readNewPassword(String prompt) {
-        while (true) {
-            String password = readPassword(prompt);
-            boolean hasLetter = false;
-            boolean hasDigit = false;
-            for (int i = 0; i < password.length(); i++) {
-                if (Character.isLetter(password.charAt(i))) {
-                    hasLetter = true;
-                }
-                if (Character.isDigit(password.charAt(i))) {
-                    hasDigit = true;
-                }
-            }
-            if (password.length() >= MIN_PASSWORD_LENGTH && hasLetter && hasDigit) {
-                return password;
-            }
-            System.out.println("The password needs at least " + MIN_PASSWORD_LENGTH + " characters, with a letter and a digit.");
-        }
-    }
-
-    // =====================================================================
-    //  Demo data so the program has something to show
-    // =====================================================================
-    static void loadSampleData() {
-        LocalDate today = LocalDate.now();
-
-        // Users 1-3 (user ID = index + 1)
-        addUser("owner", "Owner#123", "owner", 0);       // user ID 1
-        addUser("coach1", "Coach#123", "trainer", 0);    // user ID 2
-        addUser("coach2", "Coach#456", "trainer", 0);    // user ID 3
-
-        addSampleMember("Omar Hassan", "01012345678", 2, today.plusDays(40), 600, "Member#1");
-        addSampleMember("Salma Adel", "01123456789", 2, today.minusDays(5), 300, "Member#2");
-        addSampleMember("Youssef Tarek", "01234567890", 3, today.plusDays(3), 300, "Member#3");
-        addSampleMember("Mona Samir", "01556789012", 3, today.plusDays(100), 1200, "Member#4");
-    }
-
-    static void addSampleMember(String name, String phone, int trainerId, LocalDate expiry, double paid, String password) {
-        int index = memCount;
-        memId[index] = index + 1;
-        memName[index] = name;
-        memPhone[index] = phone;
-        memTrainer[index] = trainerId;
-        memExpiry[index] = expiry;
-        memPaid[index] = paid;
-        memCount++;
-        addUser("m" + memId[index], password, "member", memId[index]);
     }
 }
