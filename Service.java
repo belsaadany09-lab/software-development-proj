@@ -1,33 +1,18 @@
 import java.time.LocalDate;
 
-/**
- * Service.java - the features of GymTrack, with all the permission checks.
- *
- * Both the console menus (GymTrack.java) and the window (GymTrackUI.java) call these methods,
- * so the rules are written once. Every method checks WHO is logged in and WHAT they may do,
- * even if a menu button was hidden: hiding a button is not security.
- *
- * Methods that do something return a message. A message starting with "Done" means success.
- * Methods that return a list return null when something is wrong, and put the reason in Service.error.
- */
 public class Service {
 
     static final String LOGIN_ERROR = "Invalid username or password, or the account is temporarily locked.";
 
-    static int currentUser = -1;       // index of the logged-in user, -1 means nobody
-    static long lastActivity = 0;      // for the inactivity timeout
-    static String error = "";          // the reason for the last failure
-    static long failDelayMillis = 1000;   // a pause after each failed login slows down guessing
+    static int currentUser = -1;
+    static long lastActivity = 0;
+    static String error = "";
+    static long failDelayMillis = 1000;
 
     static boolean isGood(String message) {
         return message.startsWith("Done");
     }
 
-    // =====================================================================
-    //  Accounts: first run, login, logout, session
-    // =====================================================================
-
-    /** Only works when no account exists yet (the very first run). */
     static String setupOwner(String username, String password, String confirm) {
         if (Data.userCount != 0) {
             return "The program is already set up.";
@@ -52,7 +37,6 @@ public class Service {
         return "Done. The owner account was created. You can sign in now.";
     }
 
-    /** Checks username and password. The error message never says which one was wrong. */
     static String login(String username, String password) {
         username = username.trim();
         int u = Data.findUser(username);
@@ -64,7 +48,6 @@ public class Service {
             return LOGIN_ERROR;
         }
 
-        // The hash is always calculated, so a locked account is not slower or faster than another one.
         boolean passwordOk = Security.passwordMatches(Data.userSalt[u], Data.userHash[u], password);
         long now = System.currentTimeMillis();
 
@@ -111,7 +94,6 @@ public class Service {
         currentUser = -1;
     }
 
-    /** True (and logs out) if the user has been inactive for too long. Does not count as activity. */
     static boolean sessionExpired() {
         if (currentUser == -1) {
             return false;
@@ -147,11 +129,6 @@ public class Service {
         return currentUser != -1 && Data.userMustChange[currentUser];
     }
 
-    /**
-     * The permission check that every feature starts with.
-     * Fails if nobody is logged in, the session timed out, the user still has to change a
-     * temporary password, or their role is not in the list.
-     */
     static boolean allowed(String action, String... roles) {
         if (currentUser == -1) {
             error = "Please sign in first.";
@@ -176,11 +153,6 @@ public class Service {
         return false;
     }
 
-    // =====================================================================
-    //  Passwords
-    // =====================================================================
-
-    /** Any logged-in user can change their own password. The current password must be correct. */
     static String changePassword(String current, String newPassword, String confirm) {
         if (currentUser == -1) {
             return "Please sign in first.";
@@ -224,10 +196,6 @@ public class Service {
         Security.audit("PASSWORD_CHANGED user=" + currentName());
         return "Done. Your password was changed.";
     }
-
-    // =====================================================================
-    //  Owner: accounts
-    // =====================================================================
 
     static String addTrainer(String username) {
         if (!allowed("add trainer", "owner")) {
@@ -294,10 +262,6 @@ public class Service {
         return "Done. " + Data.userName[u] + " can sign in again.";
     }
 
-    /**
-     * Before removing an account the screens ask what will happen.
-     * Returns {role, number of members the coach has (0 for a member), short description}, or null.
-     */
     static String[] removalInfo(String username) {
         if (!allowed("remove account", "owner")) {
             return null;
@@ -326,10 +290,6 @@ public class Service {
                 + ": the login, clock-ins and reviews about this coach will be deleted. Members assigned: " + count + "."};
     }
 
-    /**
-     * Owner only. Removes a member (with their login, visits and reviews) or a coach (with their login,
-     * clock-ins and the reviews about them). A coach who still has members needs another coach to take them over.
-     */
     static String removeAccount(String username, String takeoverUsername) {
         if (!allowed("remove account", "owner")) {
             return error;
@@ -401,7 +361,6 @@ public class Service {
         return message;
     }
 
-    /** Rows of: username, role, status. */
     static String[][] accounts() {
         if (!allowed("list accounts", "owner")) {
             return null;
@@ -429,11 +388,6 @@ public class Service {
         return Security.recentAudit(40);
     }
 
-    // =====================================================================
-    //  Owner: members
-    // =====================================================================
-
-    /** Rows of: user ID, username. */
     static String[][] trainers() {
         if (!allowed("list trainers", "owner")) {
             return null;
@@ -498,7 +452,7 @@ public class Service {
 
         int index = Data.memCount;
         int id = (index == 0) ? 1 : Data.memId[index - 1] + 1;
-        if (username.isEmpty()) {            // no username typed: build it from the member's name
+        if (username.isEmpty()) {
             username = usernameFromName(name, id);
         }
         String temp = Security.generateTempPassword();
@@ -522,11 +476,6 @@ public class Service {
                 + "   (shown only once). Valid through " + Data.memExpiry[index] + ".";
     }
 
-    /**
-     * Makes a login name from the member's name: "Ahmed Hassan" becomes "ahmedhassan".
-     * Only English letters and digits are kept. If nothing usable is left (for example an Arabic
-     * name) or the name is taken, the member's ID number is used so the username is always unique.
-     */
     private static String usernameFromName(String name, int id) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < name.length(); i++) {
@@ -568,7 +517,7 @@ public class Service {
         if (payment == -1) {
             return "The payment must be a number above 0 and at most 100000.";
         }
-        // Still active: add the months after the current expiry. Expired: start from today.
+
         LocalDate start = Data.memExpiry[index];
         if (start.isBefore(LocalDate.now())) {
             start = LocalDate.now();
@@ -580,7 +529,6 @@ public class Service {
         return "Done. " + Data.memName[index] + " renewed. New expiry: " + Data.memExpiry[index] + ".";
     }
 
-    /** Rows of: ID, name, valid through, phone. Expired members, or those expiring within 7 days. */
     static String[][] expiries(boolean expired) {
         if (!allowed("review expiries", "owner")) {
             return null;
@@ -605,7 +553,6 @@ public class Service {
         return trim(rows, count);
     }
 
-    /** Numbers for the dashboard: members, active, expired, visits today. */
     static int[] stats() {
         if (!allowed("view dashboard", "owner")) {
             return null;
@@ -628,14 +575,6 @@ public class Service {
         return new int[]{Data.memCount, active, expired, today};
     }
 
-    // =====================================================================
-    //  Owner and trainer
-    // =====================================================================
-
-    /**
-     * Finds a member by the ID text. A trainer can only find their OWN members, and gets the same
-     * message as for an ID that does not exist. Returns the index, or -1 and sets Service.error.
-     */
     private static int lookup(String idText) {
         int id;
         try {
@@ -648,7 +587,7 @@ public class Service {
             error = "The member ID must be between 1 and 1000000.";
             return -1;
         }
-        int index = Data.findMember(id);     // recursive binary search
+        int index = Data.findMember(id);
         if (index == -1) {
             error = "No member found with that ID.";
             return -1;
@@ -661,7 +600,6 @@ public class Service {
         return index;
     }
 
-    /** Rows of: label, value. Phone, trainer and payment are private: only the owner gets them. */
     static String[][] memberDetails(String idText) {
         if (!allowed("find member", "owner", "trainer")) {
             return null;
@@ -688,7 +626,6 @@ public class Service {
                 {"Status", Data.status(index)}};
     }
 
-    /** Rows of: ID, name. Who came on a date. The owner sees everyone, a trainer only their own members. */
     static String[][] attendance(LocalDate date) {
         if (!allowed("view attendance", "owner", "trainer")) {
             return null;
@@ -709,11 +646,6 @@ public class Service {
         return trim(rows, count);
     }
 
-    // =====================================================================
-    //  Trainer
-    // =====================================================================
-
-    /** Rows of: ID, name, valid through, status. Only the trainer's own members. */
     static String[][] myMembers() {
         if (!allowed("list my members", "trainer")) {
             return null;
@@ -741,7 +673,6 @@ public class Service {
         return recordVisit(index, "CHECK_IN by=" + currentName());
     }
 
-    /** The shared rules for a visit: not expired, once per day, room in the log. */
     private static String recordVisit(int index, String auditText) {
         LocalDate today = LocalDate.now();
         if (Data.memExpiry[index].isBefore(today)) {
@@ -764,7 +695,6 @@ public class Service {
         return "Done. " + Data.memName[index] + " checked in on " + today + ".";
     }
 
-    /** A trainer records their own attendance: one button, once per day. */
     static String coachClockIn() {
         if (!allowed("coach clock in", "trainer")) {
             return error;
@@ -789,7 +719,6 @@ public class Service {
         return "Done. You clocked in on " + today + " at " + time + ".";
     }
 
-    /** Rows of: date, time. A trainer's own coach attendance, newest first. */
     static String[][] myCoachAttendance() {
         if (!allowed("view my coach attendance", "trainer")) {
             return null;
@@ -805,7 +734,6 @@ public class Service {
         return trim(rows, count);
     }
 
-    /** Rows of: coach, time. Which coaches clocked in on a date. Owner only. */
     static String[][] coachAttendance(LocalDate date) {
         if (!allowed("view coach attendance", "owner")) {
             return null;
@@ -821,11 +749,6 @@ public class Service {
         return trim(rows, count);
     }
 
-    // =====================================================================
-    //  Member (can only ever see their OWN record)
-    // =====================================================================
-
-    /** Rows of: label, value. */
     static String[][] myMembership() {
         if (!allowed("view my membership", "member")) {
             return null;
@@ -849,7 +772,6 @@ public class Service {
                 {"Total visits", String.valueOf(visits)}};
     }
 
-    /** A member records their own visit: one button. Same rules as a trainer check-in, own record only. */
     static String selfCheckIn() {
         if (!allowed("member check in", "member")) {
             return error;
@@ -861,7 +783,6 @@ public class Service {
         return recordVisit(index, "SELF_CHECK_IN user=" + currentName());
     }
 
-    /** The username of the member's own coach, or "" if none. */
     static String myCoach() {
         if (!allowed("view my coach", "member")) {
             return "";
@@ -873,7 +794,6 @@ public class Service {
         return Data.userName[Data.memTrainer[index] - 1];
     }
 
-    /** A member rates their own coach (1 to 5) and writes a comment. Only the owner can read it. */
     static String submitReview(int rating, String comment) {
         if (!allowed("write review", "member")) {
             return error;
@@ -911,7 +831,6 @@ public class Service {
         return "Done. Thank you, your review was sent to the owner.";
     }
 
-    /** Rows of: date, coach, rating, comment, member. Newest first. Owner only. */
     static String[][] reviews() {
         if (!allowed("read reviews", "owner")) {
             return null;
@@ -927,7 +846,6 @@ public class Service {
         return rows;
     }
 
-    /** Rows of: coach, number of reviews, average rating. Owner only. */
     static String[][] reviewSummary() {
         if (!allowed("read review summary", "owner")) {
             return null;
@@ -959,7 +877,6 @@ public class Service {
         return rows;
     }
 
-    /** Rows of: number, date. */
     static String[][] myVisits() {
         if (!allowed("view my visits", "member")) {
             return null;
@@ -975,7 +892,6 @@ public class Service {
         return trim(rows, count);
     }
 
-    // ---------- helper ----------
     static String[][] trim(String[][] rows, int count) {
         String[][] result = new String[count][];
         for (int i = 0; i < count; i++) {

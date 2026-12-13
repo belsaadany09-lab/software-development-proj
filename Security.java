@@ -14,42 +14,30 @@ import java.util.List;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
-/**
- * Security.java - every security rule that does not need the member data lives here:
- * password hashing, password rules, input checks and the audit log.
- */
 public class Security {
 
-    // ---------- Settings ----------
-    static final int MAX_ATTEMPTS = 3;          // wrong passwords in a row before the account is locked
-    static final long LOCK_MINUTES = 15;        // how long the lock lasts
+    static final int MAX_ATTEMPTS = 3;
+    static final long LOCK_MINUTES = 15;
     static final int MIN_PASSWORD_LENGTH = 8;
     static final int MAX_PASSWORD_LENGTH = 64;
-    static final int HASH_ITERATIONS = 120000;  // makes each password guess slow for an attacker
-    static long sessionLimitMillis = 5 * 60 * 1000;   // log out after 5 minutes without activity
+    static final int HASH_ITERATIONS = 120000;
+    static long sessionLimitMillis = 5 * 60 * 1000;
     static final String DATA_DIR = "data";
 
     static final SecureRandom random = new SecureRandom();
     static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    // Passwords everybody tries first. They are never accepted.
     static final String[] COMMON_PASSWORDS = {
             "password1", "password123", "12345678", "123456789", "qwerty123", "iloveyou1",
             "admin123", "letmein123", "welcome1", "abc12345", "gymtrack1", "gym12345"
     };
 
-    // =====================================================================
-    //  Password hashing
-    // =====================================================================
-
-    /** Random salt (16 random bytes as hex). Each user gets their own. */
     static String newSalt() {
         byte[] bytes = new byte[16];
         random.nextBytes(bytes);
         return toHex(bytes);
     }
 
-    /** Turns salt + password into a hash with PBKDF2 (a slow, standard password hash). */
     static String hashPassword(String salt, String password) {
         try {
             PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt.getBytes(StandardCharsets.UTF_8),
@@ -59,21 +47,19 @@ public class Security {
             spec.clearPassword();
             return toHex(bytes);
         } catch (Exception e) {
-            // Should never happen. Stop safely instead of carrying on with a broken hash.
+
             System.out.println("Internal security error. The program will close.");
             System.exit(1);
             return "";
         }
     }
 
-    /** Checks a password against the stored hash, comparing in constant time. */
     static boolean passwordMatches(String salt, String storedHash, String password) {
         byte[] a = hashPassword(salt, password).getBytes(StandardCharsets.UTF_8);
         byte[] b = storedHash.getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(a, b);
     }
 
-    /** Used when the username does not exist, so a wrong username takes as long as a wrong password. */
     static void burnTime(String password) {
         hashPassword("00000000000000000000000000000000", password);
     }
@@ -86,9 +72,8 @@ public class Security {
         return sb.toString();
     }
 
-    /** A random one-time password (12 characters, always has a letter and a digit). */
     static String generateTempPassword() {
-        String letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";   // no look-alikes (O, l, I)
+        String letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
         String digits = "23456789";
         String all = letters + digits;
         char[] chars = new char[12];
@@ -99,10 +84,6 @@ public class Security {
         chars[1] = digits.charAt(random.nextInt(digits.length()));
         return new String(chars);
     }
-
-    // =====================================================================
-    //  Input checks. Each one returns an error message, or null if the value is fine.
-    // =====================================================================
 
     static String usernameError(String u) {
         if (u == null || u.length() < 3 || u.length() > 20) {
@@ -137,7 +118,6 @@ public class Security {
         return null;
     }
 
-    /** A review comment: 3 to 500 characters, letters, digits, spaces and . , ! ? ' - : ; ( ) only. */
     static String commentError(String text) {
         if (text == null || text.length() < 3 || text.length() > 500) {
             return "The comment must be 3 to 500 characters.";
@@ -199,7 +179,6 @@ public class Security {
         return null;
     }
 
-    /** Payment amount: more than 0 and at most 100000. Returns -1 if it is not valid. */
     static double parseMoney(String text) {
         try {
             double amount = Double.parseDouble(text.trim());
@@ -212,7 +191,6 @@ public class Security {
         }
     }
 
-    /** Date in yyyy-MM-dd format, not in the future. Returns null if not valid. */
     static LocalDate parseDate(String text) {
         try {
             LocalDate date = LocalDate.parse(text.trim());
@@ -225,11 +203,6 @@ public class Security {
         }
     }
 
-    // =====================================================================
-    //  Audit log: who did what, and when. Never contains passwords.
-    // =====================================================================
-
-    /** Makes text safe to write in the log: short, with only simple characters. */
     static String cleanForLog(String s) {
         if (s == null) {
             return "";
@@ -256,11 +229,10 @@ public class Security {
                 Data.ownerOnly(file);
             }
         } catch (IOException e) {
-            // Writing the log must never crash the program.
+
         }
     }
 
-    /** The last n lines of the audit log. */
     static String[] recentAudit(int n) {
         try {
             Path p = Paths.get(DATA_DIR, "audit.log");

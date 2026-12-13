@@ -6,32 +6,12 @@ import java.awt.*;
 import java.awt.event.*;
 import java.time.LocalDate;
 
-/**
- * GymTrackUI - a window (Swing) version of GymTrack. This is the optional "nice design" extra.
- *
- * It does NOT contain any rules of its own. Every action calls Service.java, which does the
- * permission checks, validation, hashing, saving and audit logging. So the window and the
- * console version are exactly as secure as each other.
- *
- * Run:   javac *.java
- *        java GymTrackUI
- *
- * HOW TO READ THIS FILE
- *  1. The "page" methods (pageRegister, pageFind ...) build the screens out of buttons,
- *     text fields and tables, and call Service methods when a button is clicked.
- *  2. The small classes at the bottom (Card, Btn, ChipGroup) only draw the nice rounded look.
- *     You do not need to understand them to explain your project.
- *
- * A button click is written like this:   button.addActionListener(e -> { ...code... });
- * It means "run this code when the button is clicked".
- */
 public class GymTrackUI {
 
-    // ---------- Colours and fonts ----------
-    static final Color BG = new Color(0x0E1311);        // page background
+    static final Color BG = new Color(0x0E1311);
     static final Color SIDEBAR = new Color(0x151C19);
     static final Color CARD = new Color(0x1C2623);
-    static final Color ROW_ALT = new Color(0x18211E);   // every second table row
+    static final Color ROW_ALT = new Color(0x18211E);
     static final Color FIELD = new Color(0x121916);
     static final Color BORDER = new Color(0x2C3A35);
     static final Color SELECT = new Color(0x2B3D36);
@@ -48,15 +28,11 @@ public class GymTrackUI {
         return new Font("Segoe UI", style, size);
     }
 
-    // ---------- Program state ----------
     static JFrame frame;
-    static JPanel content;            // the area on the right where pages are shown
-    static Btn[] navButtons;          // the menu buttons in the sidebar
+    static JPanel content;
+    static Btn[] navButtons;
     static javax.swing.Timer idleTimer;
 
-    // =====================================================================
-    //  main
-    // =====================================================================
     public static void main(String[] args) {
         if (!Data.load()) {
             JOptionPane.showMessageDialog(null,
@@ -85,7 +61,7 @@ public class GymTrackUI {
         try {
             UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
         } catch (Exception e) {
-            // If this fails the default look is used. Nothing else to do.
+
         }
     }
 
@@ -95,10 +71,6 @@ public class GymTrackUI {
         frame.repaint();
     }
 
-    /**
-     * Session timeout. Any mouse or key use counts as activity. Every 5 seconds a timer checks
-     * whether the user has been idle too long, and if so signs them out.
-     */
     static void startIdleWatch() {
         Toolkit.getDefaultToolkit().addAWTEventListener(event -> {
             if (Service.currentUser != -1) {
@@ -114,7 +86,6 @@ public class GymTrackUI {
         idleTimer.start();
     }
 
-    /** True if the user is still signed in. Otherwise goes back to the sign-in screen. */
     static boolean stillSignedIn() {
         if (Service.currentUser == -1) {
             showScreen(buildLogin("Your session ended. Please sign in again."));
@@ -127,7 +98,6 @@ public class GymTrackUI {
         return Service.isGood(message);
     }
 
-    /** Messages that contain a one-time temporary password are shown in a box that can be copied. */
     static void showSecret(String message) {
         JTextArea area = new JTextArea(message, 5, 34);
         area.setLineWrap(true);
@@ -143,11 +113,6 @@ public class GymTrackUI {
         return role.substring(0, 1).toUpperCase() + role.substring(1);
     }
 
-    // =====================================================================
-    //  Screens before the app: first-run setup, sign-in, forced password change
-    // =====================================================================
-
-    /** The big title panel on the left of the three first screens. */
     static JPanel leftPanel() {
         JPanel left = new JPanel();
         left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
@@ -201,7 +166,6 @@ public class GymTrackUI {
         return b;
     }
 
-    /** Shown only the very first time: there are no accounts yet, so the owner creates theirs. */
     static JPanel buildSetup() {
         JPanel right = new JPanel();
         Card card = centeredCard(right);
@@ -261,7 +225,6 @@ public class GymTrackUI {
         card.add(Box.createVerticalStrut(10));
         card.add(signIn);
 
-        // What happens when the button is clicked (or Enter is pressed)
         Runnable doLogin = () -> {
             String result = Service.login(username.getText(), new String(password.getPassword()));
             if (!isGood(result)) {
@@ -279,7 +242,6 @@ public class GymTrackUI {
         return twoSides(right);
     }
 
-    /** A new account (or a reset one) has a temporary password: the user must choose their own. */
     static JPanel buildForcedChange() {
         JPanel right = new JPanel();
         Card card = centeredCard(right);
@@ -322,9 +284,6 @@ public class GymTrackUI {
         return twoSides(right);
     }
 
-    // =====================================================================
-    //  Main app (sidebar + content)
-    // =====================================================================
     static JPanel buildApp() {
         String role = Service.role();
         String[] items;
@@ -345,7 +304,7 @@ public class GymTrackUI {
         app.add(buildSidebar(items), BorderLayout.WEST);
         app.add(content, BorderLayout.CENTER);
 
-        navButtons[0].doClick();      // open the first page
+        navButtons[0].doClick();
         return app;
     }
 
@@ -421,7 +380,6 @@ public class GymTrackUI {
         content.repaint();
     }
 
-    /** Title and subtitle on top, the given body underneath. */
     static JPanel page(String title, String subtitle, JComponent body) {
         JPanel p = new JPanel(new BorderLayout(0, 24));
         p.setOpaque(false);
@@ -438,7 +396,6 @@ public class GymTrackUI {
         return p;
     }
 
-    /** Puts rows from Service into a table. A null result means the action was refused. */
     static void fill(DefaultTableModel model, String[][] rows) {
         model.setRowCount(0);
         if (rows == null) {
@@ -449,8 +406,6 @@ public class GymTrackUI {
             model.addRow(rows[i]);
         }
     }
-
-    // ---------- Owner pages ----------
 
     static JPanel pageDashboard() {
         int[] numbers = Service.stats();
@@ -494,7 +449,6 @@ public class GymTrackUI {
 
         ChipGroup plan = new ChipGroup(new String[]{"1", "3", "6", "12"}, new String[]{"1", "3", "6", "12"}, null);
 
-        // One chip per trainer
         String[][] trainers = Service.trainers();
         if (trainers == null) {
             trainers = new String[0][];
@@ -584,7 +538,7 @@ public class GymTrackUI {
 
         ChipGroup filter = new ChipGroup(new String[]{"Already expired", "Next 7 days"}, new String[]{"1", "2"},
                 null);
-        // When a chip is clicked, reload the table
+
         for (int i = 0; i < filter.chips.length; i++) {
             filter.chips[i].addActionListener(e -> SwingUtilities.invokeLater(
                     () -> fill(model, Service.expiries(filter.getValue().equals("1")))));
@@ -662,7 +616,6 @@ public class GymTrackUI {
         return page("Accounts", "Add trainers, reset passwords, unlock accounts, remove a member or coach.", body);
     }
 
-    /** Asks the owner to confirm, and to choose a replacement when a coach still has members. */
     static void removeAccountDialog(String username, JLabel message, DefaultTableModel model, JTextField box) {
         String[] info = Service.removalInfo(username);
         if (info == null) {
@@ -728,8 +681,6 @@ public class GymTrackUI {
         return page("Audit log", "Sign-ins, failed attempts, changes. Passwords are never written here.", tableCard(table));
     }
 
-    // ---------- Owner and trainer pages ----------
-
     static JPanel pageFind() {
         JTextField id = new JTextField();
         styleField(id);
@@ -765,7 +716,6 @@ public class GymTrackUI {
         return page("Find member", "Search by member ID.", body);
     }
 
-    /** Shows label/value rows. Which rows exist was already decided by Service (owner sees more). */
     static Card infoCard(String[][] rows) {
         Card card = new Card();
         card.fixedWidth = 560;
@@ -791,7 +741,6 @@ public class GymTrackUI {
         Btn show = new Btn("Show", PRIMARY);
         JLabel info = text(" ", 14, Font.PLAIN, MUTED);
 
-        // The owner can switch between member attendance and coach attendance
         ChipGroup who = new ChipGroup(new String[]{"Members", "Coaches"}, new String[]{"m", "c"}, null);
 
         JTable table = makeTable(new String[]{"Member ID", "Name"});
@@ -815,7 +764,7 @@ public class GymTrackUI {
         show.addActionListener(e -> doShow.run());
         date.addActionListener(e -> doShow.run());
         for (int i = 0; i < who.chips.length; i++) {
-            // invokeLater: let the chip finish selecting itself first, then reload
+
             who.chips[i].addActionListener(e -> SwingUtilities.invokeLater(doShow));
         }
 
@@ -832,11 +781,10 @@ public class GymTrackUI {
         body.setOpaque(false);
         body.add(row, BorderLayout.NORTH);
         body.add(tableCard(table), BorderLayout.CENTER);
-        doShow.run();     // show today straight away
+        doShow.run();
         return page("Attendance", isOwner ? "Who came in on a given day: members or coaches." : "Who came in on a given day (yyyy-MM-dd).", body);
     }
 
-    /** Owner only: what members said about their coaches. */
     static JPanel pageReviews() {
         String[][] summary = Service.reviewSummary();
         String line = " ";
@@ -856,7 +804,6 @@ public class GymTrackUI {
         table.getColumnModel().getColumn(4).setPreferredWidth(160);
         fill((DefaultTableModel) table.getModel(), Service.reviews());
 
-        // Long comments are cut in the table, so the selected review is shown in full underneath
         JLabel full = text("Select a review to read the whole comment.", 14, Font.PLAIN, MUTED);
         full.setPreferredSize(new Dimension(100, 70));
         full.setVerticalAlignment(SwingConstants.TOP);
@@ -878,8 +825,6 @@ public class GymTrackUI {
         body.add(full, BorderLayout.SOUTH);
         return page("Coach reviews", "Private: only the owner can read these. Average rating (number of reviews) per coach.", body);
     }
-
-    // ---------- Trainer page ----------
 
     static JPanel pageMyMembers() {
         JTable table = makeTable(new String[]{"ID", "Name", "Valid through", "Status"});
@@ -915,7 +860,6 @@ public class GymTrackUI {
         return page("My members", "Select a member, then check them in.", body);
     }
 
-    /** A trainer records their own attendance with one button. */
     static JPanel pageMyAttendance() {
         JTable table = makeTable(new String[]{"Date", "Clocked in at"});
         DefaultTableModel model = (DefaultTableModel) table.getModel();
@@ -943,8 +887,6 @@ public class GymTrackUI {
         body.add(tableCard(table), BorderLayout.CENTER);
         return page("My attendance", "Press the button when you arrive. Once per day.", body);
     }
-
-    // ---------- Member pages ----------
 
     static JPanel pageMyMembership() {
         String[][] rows = Service.myMembership();
@@ -986,7 +928,6 @@ public class GymTrackUI {
         return page("My visits", "Total visits: " + (rows == null ? 0 : rows.length), tableCard(table));
     }
 
-    /** A member rates their coach. The review goes to the owner only. */
     static JPanel pageReviewCoach() {
         String coach = Service.myCoach();
         Card card = formCard(760);
@@ -1036,8 +977,6 @@ public class GymTrackUI {
         return page("Review my coach", "Only the owner can read your review.", leftAligned(card));
     }
 
-    // ---------- Everyone ----------
-
     static JPanel pageChangePassword() {
         Card card = formCard(760);
         JPasswordField current = passwordField();
@@ -1073,10 +1012,6 @@ public class GymTrackUI {
         return page("Change password", "Choose a password only you know.", leftAligned(card));
     }
 
-    // =====================================================================
-    //  SMALL HELPERS for building the look
-    // =====================================================================
-
     static JLabel text(String s, int size, int style, Color color) {
         JLabel l = new JLabel(s);
         l.setFont(font(style, size));
@@ -1095,7 +1030,6 @@ public class GymTrackUI {
         return l;
     }
 
-    /** Shows a message under a form: green if it starts with "Done", otherwise red. */
     static void setMsg(JLabel label, String message) {
         label.setForeground(isGood(message) ? GREEN : RED);
         String safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
@@ -1136,7 +1070,6 @@ public class GymTrackUI {
         return card;
     }
 
-    /** A label above a field. */
     static JPanel block(String label, JComponent field) {
         JPanel b = new JPanel();
         b.setLayout(new BoxLayout(b, BoxLayout.Y_AXIS));
@@ -1148,14 +1081,12 @@ public class GymTrackUI {
         return b;
     }
 
-    /** An invisible placeholder, used to fill an empty cell in a row. */
     static JPanel empty() {
         JPanel p = new JPanel();
         p.setOpaque(false);
         return p;
     }
 
-    /** Two blocks side by side. */
     static JPanel row(JComponent a, JComponent b) {
         JPanel r = new JPanel(new GridLayout(1, 2, 24, 0));
         r.setOpaque(false);
@@ -1166,7 +1097,6 @@ public class GymTrackUI {
         return r;
     }
 
-    /** Keeps a component at its own size in the top-left instead of stretching it. */
     static JPanel leftAligned(JComponent c) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         p.setOpaque(false);
@@ -1184,12 +1114,10 @@ public class GymTrackUI {
         return c;
     }
 
-    // ---------- Tables ----------
-
     static JTable makeTable(String[] columns) {
         DefaultTableModel model = new DefaultTableModel(columns, 0) {
             public boolean isCellEditable(int row, int col) {
-                return false;      // the user cannot type into the table
+                return false;
             }
         };
         JTable t = new JTable(model);
@@ -1205,7 +1133,7 @@ public class GymTrackUI {
         t.getTableHeader().setDefaultRenderer(new HeaderRenderer());
         t.getTableHeader().setReorderingAllowed(false);
         t.getTableHeader().setPreferredSize(new Dimension(100, 42));
-        t.getColumnModel().getColumn(0).setPreferredWidth(130);   // the first column (ID) can be narrow
+        t.getColumnModel().getColumn(0).setPreferredWidth(130);
         t.getColumnModel().getColumn(0).setMaxWidth(130);
         return t;
     }
@@ -1215,7 +1143,7 @@ public class GymTrackUI {
         c.setBorder(new EmptyBorder(8, 8, 8, 8));
         c.setLayout(new BorderLayout());
         JScrollPane sp = new JScrollPane(table);
-        // An empty border (not null), otherwise Swing puts its default white outline back
+
         sp.setBorder(new EmptyBorder(0, 0, 0, 0));
         sp.getViewport().setBackground(CARD);
         sp.setBackground(CARD);
@@ -1244,7 +1172,6 @@ public class GymTrackUI {
         return b;
     }
 
-    /** Draws table cells. ACTIVE is green, EXPIRED is red. */
     static class CellRenderer extends DefaultTableCellRenderer {
         public Component getTableCellRendererComponent(JTable t, Object value, boolean selected,
                                                        boolean focus, int row, int col) {
@@ -1279,19 +1206,13 @@ public class GymTrackUI {
         }
     }
 
-    // =====================================================================
-    //  LOOK CLASSES: rounded card, rounded button, row of choice chips.
-    //  These only draw things. You do not need to explain them.
-    // =====================================================================
-
     static final int PRIMARY = 0;
     static final int SECONDARY = 1;
     static final int NAV = 2;
     static final int CHIP = 3;
 
-    /** A rounded dark box. */
     static class Card extends JPanel {
-        int fixedWidth = 0;     // 0 means "use the natural size"
+        int fixedWidth = 0;
 
         Card() {
             setOpaque(false);
@@ -1320,10 +1241,9 @@ public class GymTrackUI {
         }
     }
 
-    /** A flat rounded button. */
     static class Btn extends JButton {
         int style;
-        boolean active = false;     // selected menu item or selected chip
+        boolean active = false;
         boolean hover = false;
 
         Btn(String label, int style) {
@@ -1378,7 +1298,7 @@ public class GymTrackUI {
                         bg = new Color(0x1A2320);
                     }
                 }
-            } else {     // CHIP
+            } else {
                 if (active) {
                     bg = LIME;
                     fg = BG;
@@ -1391,7 +1311,6 @@ public class GymTrackUI {
                 g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
             }
 
-            // Draw the text ourselves: left aligned for menu buttons, centred for the rest
             g2.setFont(getFont());
             FontMetrics fm = g2.getFontMetrics();
             int x = (style == NAV) ? getInsets().left : (getWidth() - fm.stringWidth(getText())) / 2;
@@ -1402,7 +1321,6 @@ public class GymTrackUI {
         }
     }
 
-    /** A row of buttons where exactly one is selected, like 1 / 3 / 6 / 12 months. */
     static class ChipGroup extends JPanel {
         Btn[] chips;
         String[] values;

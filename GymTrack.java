@@ -1,18 +1,10 @@
 import java.time.LocalDate;
 import java.util.Scanner;
 
-/**
- * GymTrack - gym membership manager (console version). Run this file to use the program.
- *
- * Roles: owner, trainer, member.
- * This file only shows menus and reads what the user types.
- * All the rules and permission checks are in Service.java, all the saving is in Data.java,
- * and the security helpers (hashing, validation, audit log) are in Security.java.
- */
 public class GymTrack {
 
     static Scanner in = new Scanner(System.in);
-    static final int MAX_INPUT = 100;       // anything longer than this is cut off
+    static final int MAX_INPUT = 100;
 
     public static void main(String[] args) {
         System.out.println("=== GymTrack - Gym Membership Manager ===");
@@ -45,8 +37,6 @@ public class GymTrack {
         }
         System.out.println("Goodbye.");
     }
-
-    // ---------------------------------------------------------------- first run & login
 
     static void firstRunSetup() {
         System.out.println();
@@ -92,7 +82,6 @@ public class GymTrack {
         Service.logout();
     }
 
-    /** Returns true when the password was changed. Gives up after 3 failed tries. */
     static boolean forcePasswordChange() {
         for (int tries = 0; tries < 3; tries++) {
             String current = readPassword("Current (temporary) password: ");
@@ -117,7 +106,6 @@ public class GymTrack {
         System.out.println(Service.changePassword(current, first, second));
     }
 
-    /** Called after every menu choice. Returns true if the session has timed out. */
     static boolean timedOut() {
         if (Service.sessionExpired()) {
             System.out.println();
@@ -126,8 +114,6 @@ public class GymTrack {
         }
         return false;
     }
-
-    // ---------------------------------------------------------------- owner
 
     static void ownerMenu() {
         boolean loggedIn = true;
@@ -282,7 +268,6 @@ public class GymTrack {
         }
     }
 
-    /** Asks which account to remove, explains what will happen, and only continues after typing YES. */
     static void removeAccountMenu() {
         printTable("Accounts (username, role, status)", Service.accounts(), "No accounts.");
         String username = readLine("Username of the member or coach to remove: ");
@@ -320,8 +305,6 @@ public class GymTrack {
             System.out.println(lines[i]);
         }
     }
-
-    // ---------------------------------------------------------------- trainer
 
     static void trainerMenu() {
         boolean loggedIn = true;
@@ -364,8 +347,6 @@ public class GymTrack {
             }
         }
     }
-
-    // ---------------------------------------------------------------- member
 
     static void memberMenu() {
         boolean loggedIn = true;
@@ -422,8 +403,6 @@ public class GymTrack {
         System.out.println(Service.submitReview(rating, comment));
     }
 
-    // ---------------------------------------------------------------- printing
-
     static void printTable(String title, String[][] rows, String emptyMessage) {
         System.out.println("--- " + title + " ---");
         if (rows == null) {
@@ -443,9 +422,6 @@ public class GymTrack {
         }
     }
 
-    // ---------------------------------------------------------------- safe input
-
-    /** Reads one line. Very long input is cut off. If the input ends, the program exits safely. */
     static String readLine(String prompt) {
         System.out.print(prompt);
         if (!in.hasNextLine()) {
@@ -460,7 +436,6 @@ public class GymTrack {
         return line;
     }
 
-    /** Passwords are hidden while typing when the program runs in a real terminal. */
     static String readPassword(String prompt) {
         java.io.Console console = System.console();
         if (console == null) {
@@ -479,7 +454,6 @@ public class GymTrack {
         return text;
     }
 
-    /** Asks until the user types a whole number (the range is checked by Service). */
     static int readInt(String prompt) {
         while (true) {
             String text = readLine(prompt).trim();
@@ -491,7 +465,6 @@ public class GymTrack {
         }
     }
 
-    /** Asks for a date. Enter alone means today. Returns null (after a message) if it is invalid. */
     static LocalDate readDate(String prompt) {
         String text = readLine(prompt).trim();
         if (text.isEmpty()) {

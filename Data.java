@@ -12,14 +12,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Data.java - where all the information lives, and how it is saved to and loaded from files.
- *
- * Simple arrays are used: index i in every user array is the same user, and index i in every
- * member array is the same member. Files are saved in the "data" folder:
- *    users.txt  members.txt  visits.txt  staff.txt  reviews.txt  (and audit.log from Security.java)
- * No password is ever saved, only the salted hash.
- */
 public class Data {
 
     static final int MAX_USERS = 1000;
@@ -28,50 +20,40 @@ public class Data {
     static final int MAX_STAFF = 20000;
     static final int MAX_REVIEWS = 5000;
 
-    // ---------- User accounts ----------
     static String[] userName = new String[MAX_USERS];
     static String[] userSalt = new String[MAX_USERS];
     static String[] userHash = new String[MAX_USERS];
-    static String[] userRole = new String[MAX_USERS];      // "owner", "trainer" or "member"
-    static int[] userMember = new int[MAX_USERS];          // member ID if the role is "member", else 0
-    static int[] userFailed = new int[MAX_USERS];          // wrong passwords in a row
-    static long[] userLockedUntil = new long[MAX_USERS];   // time (milliseconds) when the lock ends
-    static boolean[] userMustChange = new boolean[MAX_USERS];   // has to choose a new password
+    static String[] userRole = new String[MAX_USERS];
+    static int[] userMember = new int[MAX_USERS];
+    static int[] userFailed = new int[MAX_USERS];
+    static long[] userLockedUntil = new long[MAX_USERS];
+    static boolean[] userMustChange = new boolean[MAX_USERS];
     static int userCount = 0;
 
-    // ---------- Members ----------
-    static int[] memId = new int[MAX_MEMBERS];             // always increasing, so binary search works
+    static int[] memId = new int[MAX_MEMBERS];
     static String[] memName = new String[MAX_MEMBERS];
     static String[] memPhone = new String[MAX_MEMBERS];
-    static int[] memTrainer = new int[MAX_MEMBERS];        // user ID of the trainer (user index + 1)
-    static LocalDate[] memExpiry = new LocalDate[MAX_MEMBERS];   // valid THROUGH this day
-    static double[] memPaid = new double[MAX_MEMBERS];     // last payment
+    static int[] memTrainer = new int[MAX_MEMBERS];
+    static LocalDate[] memExpiry = new LocalDate[MAX_MEMBERS];
+    static double[] memPaid = new double[MAX_MEMBERS];
     static int memCount = 0;
 
-    // ---------- Visits (attendance) ----------
     static int[] visitMember = new int[MAX_VISITS];
     static LocalDate[] visitDate = new LocalDate[MAX_VISITS];
     static int visitCount = 0;
 
-    // ---------- Coach attendance (trainers clock themselves in) ----------
-    static int[] staffUser = new int[MAX_STAFF];           // user ID of the trainer (user index + 1)
+    static int[] staffUser = new int[MAX_STAFF];
     static LocalDate[] staffDate = new LocalDate[MAX_STAFF];
-    static String[] staffTime = new String[MAX_STAFF];     // "HH:mm"
+    static String[] staffTime = new String[MAX_STAFF];
     static int staffCount = 0;
 
-    // ---------- Coach reviews (written by members, read only by the owner) ----------
-    static int[] revMember = new int[MAX_REVIEWS];         // member ID
-    static int[] revTrainer = new int[MAX_REVIEWS];        // user ID of the reviewed trainer
+    static int[] revMember = new int[MAX_REVIEWS];
+    static int[] revTrainer = new int[MAX_REVIEWS];
     static LocalDate[] revDate = new LocalDate[MAX_REVIEWS];
-    static int[] revRating = new int[MAX_REVIEWS];         // 1 to 5
+    static int[] revRating = new int[MAX_REVIEWS];
     static String[] revComment = new String[MAX_REVIEWS];
     static int revCount = 0;
 
-    // =====================================================================
-    //  Searching
-    // =====================================================================
-
-    /** Loop through the users to find a username (not case sensitive). Returns the index or -1. */
     static int findUser(String name) {
         for (int i = 0; i < userCount; i++) {
             if (userName[i].equalsIgnoreCase(name)) {
@@ -81,19 +63,17 @@ public class Data {
         return -1;
     }
 
-    /** Index of the member with this ID, or -1. Uses the recursive binary search below. */
     static int findMember(int id) {
         return binarySearch(memId, id, 0, memCount - 1);
     }
 
-    /** Recursion: look in the middle, then search only the left or the right half. */
     static int binarySearch(int[] ids, int target, int low, int high) {
         if (low > high) {
-            return -1;                       // base case: not found
+            return -1;
         }
         int mid = (low + high) / 2;
         if (ids[mid] == target) {
-            return mid;                      // base case: found
+            return mid;
         } else if (target < ids[mid]) {
             return binarySearch(ids, target, low, mid - 1);
         } else {
@@ -108,7 +88,6 @@ public class Data {
         return "ACTIVE";
     }
 
-    /** Adds a user in memory. Returns the new user's index. */
     static int addUser(String name, String salt, String hash, String role, int memberId, boolean mustChange) {
         int u = userCount;
         userName[u] = name;
@@ -123,15 +102,6 @@ public class Data {
         return u;
     }
 
-    // =====================================================================
-    //  Removing (the owner can remove a member or a coach)
-    // =====================================================================
-
-    /**
-     * Removes user number u and closes the gap. User IDs are "index + 1", so every ID after the
-     * removed one goes down by one, and every place that stores a trainer's user ID is updated.
-     * The caller must already have moved or deleted everything that points at the removed user.
-     */
     static void removeUserAt(int u) {
         int removedId = u + 1;
         for (int i = u; i < userCount - 1; i++) {
@@ -170,7 +140,6 @@ public class Data {
         }
     }
 
-    /** Removes member number m (an index) and closes the gap. IDs stay in increasing order. */
     static void removeMemberAt(int m) {
         for (int i = m; i < memCount - 1; i++) {
             memId[i] = memId[i + 1];
@@ -189,7 +158,6 @@ public class Data {
         memPaid[memCount] = 0;
     }
 
-    /** Deletes every visit of one member. */
     static void removeVisitsOfMember(int memberId) {
         int k = 0;
         for (int i = 0; i < visitCount; i++) {
@@ -206,7 +174,6 @@ public class Data {
         visitCount = k;
     }
 
-    /** Deletes every clock-in of one trainer (trainerUserId = the user's index + 1). */
     static void removeStaffOfUser(int trainerUserId) {
         int k = 0;
         for (int i = 0; i < staffCount; i++) {
@@ -225,7 +192,6 @@ public class Data {
         staffCount = k;
     }
 
-    /** Deletes reviews written by one member, and reviews about one trainer (pass 0 to skip a filter). */
     static void removeReviews(int memberId, int trainerUserId) {
         int k = 0;
         for (int i = 0; i < revCount; i++) {
@@ -250,11 +216,6 @@ public class Data {
         revCount = k;
     }
 
-    // =====================================================================
-    //  Loading. Every line is checked, so a damaged or edited file cannot crash the program.
-    // =====================================================================
-
-    /** Returns false only if a data file exists but cannot be read. */
     static boolean load() {
         userCount = 0;
         memCount = 0;
@@ -443,10 +404,6 @@ public class Data {
         }
     }
 
-    // =====================================================================
-    //  Saving
-    // =====================================================================
-
     static boolean saveUsers() {
         List<String> lines = new ArrayList<>();
         for (int i = 0; i < userCount; i++) {
@@ -489,9 +446,6 @@ public class Data {
         return writeLines("reviews.txt", lines);
     }
 
-    // ---------- File helpers ----------
-
-    /** All lines of a data file. Empty list if the file does not exist yet, null if it cannot be read. */
     static List<String> readLines(String fileName) {
         Path p = Paths.get(Security.DATA_DIR, fileName);
         if (!Files.exists(p)) {
@@ -504,7 +458,6 @@ public class Data {
         }
     }
 
-    /** Writes to a temporary file first and then swaps it in, so a crash cannot leave half a file. */
     static boolean writeLines(String fileName, List<String> lines) {
         try {
             Files.createDirectories(Paths.get(Security.DATA_DIR));
@@ -524,7 +477,6 @@ public class Data {
         }
     }
 
-    /** Only the person running the program may read or change the file (works on Linux and Mac). */
     static void ownerOnly(File f) {
         f.setReadable(false, false);
         f.setReadable(true, true);
